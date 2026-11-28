@@ -117,6 +117,20 @@ func (p *CachedBoringPolicy) MinTracesPerHour(projectID int64) int {
 	return DefaultMinTracesPerHour
 }
 
+// SlowThresholdUs returns the per-operation slow threshold of a project in
+// microseconds (setting ingest.slow_threshold_us.project.{id}.op.{op}), 0 when
+// unset.
+func (p *CachedBoringPolicy) SlowThresholdUs(projectID int64, operation string) int64 {
+	if operation == "" {
+		return 0
+	}
+	s := p.get(fmt.Sprintf("ingest.slow_threshold_us.project.%d.op.%s", projectID, operation))
+	if n, err := strconv.ParseInt(s, 10, 64); err == nil && n > 0 {
+		return n
+	}
+	return 0
+}
+
 func (p *CachedBoringPolicy) VerboseUntil(projectID int64) time.Time {
 	key := fmt.Sprintf("boring.verbose_until.project.%d", projectID)
 	s := p.get(key)

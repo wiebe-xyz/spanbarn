@@ -35,7 +35,7 @@ func classifySpansForStorage(spans []repository.Span, slowThresholdUs int64, bor
 
 	now := time.Now()
 	verbose := verboseProjects(spans, boringPolicy, now)
-	interesting := interestingTraceIDs(spans, verbose, slowThresholdUs)
+	interesting := interestingTraceIDs(spans, verbose, slowThresholdUs, boringPolicy)
 	result, order, boringTraces := splitBoringTraces(spans, interesting)
 
 	tier := newHourlyTier(boringPolicy, hourly)
@@ -157,16 +157,34 @@ func verboseProjects(spans []repository.Span, policy BoringPolicyReader, now tim
 	return verbose
 }
 
+// SlowOpThresholds is the optional face of a BoringPolicyReader that carries a
+// per-(project, root operation) slow threshold in microseconds; 0 means none.
+type SlowOpThresholds interface {
+	SlowThresholdUs(projectID int64, operation string) int64
+}
+
 // interestingTraceIDs returns the trace ids holding at least one error span,
-// slow span or span of a verbose project.
-func interestingTraceIDs(spans []repository.Span, verbose map[int64]bool, slowThresholdUs int64) map[string]struct{} {
+// slow span, span of a verbose project, or a root span longer than the
+// per-operation threshold of its project.
+func interestingTraceIDs(spans []repository.Span, verbose map[int64]bool, slowThresholdUs int64, policy BoringPolicyReader) map[string]struct{} {
+	ops, _ := policy.(SlowOpThresholds)
 	interesting := make(map[string]struct{}, len(spans))
 	for _, s := range spans {
-		if verbose[s.ProjectID] || s.Status == "error" || s.DurationUs > slowThresholdUs {
+		if verbose[s.ProjectID] || s.Status == "error" || s.DurationUs > slowThresholdUs || slowOpRoot(ops, s) {
 			interesting[s.TraceID] = struct{}{}
 		}
 	}
 	return interesting
+}
+
+// slowOpRoot reports a root span that exceeds the slow threshold set for its
+// own operation.
+func slowOpRoot(ops SlowOpThresholds, s repository.Span) bool {
+	if ops == nil || s.ParentSpanID != "" {
+		return false
+	}
+	limit := ops.SlowThresholdUs(s.ProjectID, s.Name)
+	return limit > 0 && s.DurationUs > limit
 }
 
 // splitBoringTraces returns the spans of interesting traces in input order, and

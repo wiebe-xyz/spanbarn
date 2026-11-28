@@ -1,6 +1,7 @@
 package tracebuffer
 
 import (
+	"context"
 	"time"
 )
 
@@ -33,13 +34,32 @@ func (r RescueRules) normalised() RescueRules {
 	return r
 }
 
-// slowRoot reports whether the trace's root span exceeded the slow threshold.
-func (tb *TraceBuffer) slowRoot(tr *bufferedTrace) bool {
-	if tb.rescue.SlowThresholdUs <= 0 {
-		return false
+// SlowThresholdLookup is the optional second face of a SampleRatioLookup: a
+// per-(project, root operation) slow threshold in microseconds that replaces
+// the global one for that operation. 0 means no override.
+type SlowThresholdLookup interface {
+	SlowThresholdUs(ctx context.Context, projectID int64, operation string) int64
+}
+
+// slowThreshold returns the slow threshold that applies to a root operation:
+// the per-operation override when the lookup carries one, else the global rule.
+func (tb *TraceBuffer) slowThreshold(projectID int64, op string) int64 {
+	if sl, ok := tb.lookup.(SlowThresholdLookup); ok {
+		if v := sl.SlowThresholdUs(context.Background(), projectID, op); v > 0 {
+			return v
+		}
 	}
+	return tb.rescue.SlowThresholdUs
+}
+
+// slowRoot reports whether the trace's root span exceeded the slow threshold
+// of its operation.
+func (tb *TraceBuffer) slowRoot(tr *bufferedTrace) bool {
 	for _, sp := range tr.spans {
-		if sp.ParentSpanID == "" && sp.DurationUs > tb.rescue.SlowThresholdUs {
+		if sp.ParentSpanID != "" {
+			continue
+		}
+		if limit := tb.slowThreshold(tr.projectID, sp.Name); limit > 0 && sp.DurationUs > limit {
 			return true
 		}
 	}
