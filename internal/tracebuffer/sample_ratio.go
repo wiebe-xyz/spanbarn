@@ -67,6 +67,23 @@ func (c *CachedRatioLookup) Ratio(_ context.Context, projectID int64, operation 
 	return DefaultSampleRatio
 }
 
+// SlowThresholdUs returns the slow threshold in microseconds configured for a
+// root operation of a project, 0 when none is set. A trace whose root span of
+// that operation lasts longer than it is kept whole, whatever the sample ratio.
+//
+//	ingest.slow_threshold_us.project.{projectID}.op.{op}
+func (c *CachedRatioLookup) SlowThresholdUs(_ context.Context, projectID int64, operation string) int64 {
+	if operation == "" {
+		return 0
+	}
+	return int64(c.get(SlowThresholdKey(projectID, operation)))
+}
+
+// SlowThresholdKey is the settings key of a per-operation slow threshold.
+func SlowThresholdKey(projectID int64, operation string) string {
+	return fmt.Sprintf("ingest.slow_threshold_us.project.%d.op.%s", projectID, operation)
+}
+
 func (c *CachedRatioLookup) get(key string) int {
 	c.mu.Lock()
 	entry, ok := c.entries[key]

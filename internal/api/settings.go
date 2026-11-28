@@ -189,6 +189,7 @@ func isAllowedSettingKey(k string) bool {
 		return true
 	}
 	return strings.HasPrefix(k, "ingest.sample_ratio.") ||
+		strings.HasPrefix(k, "ingest.slow_threshold_us.project.") ||
 		strings.HasPrefix(k, "boring.sample_ratio.") ||
 		strings.HasPrefix(k, "boring.min_traces_per_minute.") ||
 		strings.HasPrefix(k, "boring.min_traces_per_hour.") ||
