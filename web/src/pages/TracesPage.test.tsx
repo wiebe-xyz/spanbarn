@@ -238,6 +238,22 @@ describe('TracesPage first load', () => {
     expect(new URL(tracesUrls[0], 'http://x').searchParams.getAll('exclude_operation')).toEqual(['GET /noise'])
   })
 
+  it('sends the project and the saved exclusions with the grouped search', async () => {
+    vi.mocked(api.listTraceExclusions).mockResolvedValueOnce([
+      { id: 1, projectId: 7, operation: 'GET /noise', createdAt: '2026-10-01T10:00:00Z' },
+    ])
+    render(
+      <MemoryRouter initialEntries={['/traces?project=7']}>
+        <TracesPage />
+      </MemoryRouter>,
+    )
+    await waitFor(() => expect(vi.mocked(api.getTraceGroups).mock.calls.some((c) => c[5] === '7')).toBe(true))
+    const call = vi.mocked(api.getTraceGroups).mock.calls.find((c) => c[5] === '7')!
+    expect(call[6]).toEqual(['GET /noise'])
+    expect(api.listTraceExclusions).toHaveBeenCalledWith(7)
+    expect(api.getSavedQueries).toHaveBeenCalledWith(7)
+  })
+
   it('shows the latest search when an older response arrives last', async () => {
     render(
       <MemoryRouter initialEntries={['/traces?structure=orphans']}>

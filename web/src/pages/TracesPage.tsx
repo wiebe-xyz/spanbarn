@@ -137,9 +137,9 @@ export function TracesPage(): ReactElement {
   const groupsSeq = useRef(0)
   const tracesSeq = useRef(0)
 
-  const loadExclusions = useCallback(async () => {
+  const loadExclusions = useCallback(async (forProject: number) => {
     try {
-      const data = await api.listTraceExclusions()
+      const data = await api.listTraceExclusions(forProject)
       setExclusions(data ?? [])
     } catch { /* ignore */ } finally {
       setExclusionsReady(true)
@@ -149,7 +149,7 @@ export function TracesPage(): ReactElement {
   const excludeOp = async (op: string) => {
     if (exclusions.some((e) => e.operation === op)) return
     try {
-      const { id } = await api.createTraceExclusion(op)
+      const { id } = await api.createTraceExclusion(op, projectId)
       setExclusions((prev) => [...prev, { id, operation: op }])
     } catch { /* ignore */ }
   }
@@ -162,9 +162,18 @@ export function TracesPage(): ReactElement {
   }
 
   useEffect(() => {
-    api.getSavedQueries().then(setSavedQueries).catch(() => {})
-    api.listProjects().then((p) => setProjectId(Number(filtersProject) || (p?.[0]?.id ?? 0))).catch(() => {})
-    void loadExclusions() // eslint-disable-line react-hooks/set-state-in-effect -- data fetching is a valid effect pattern
+    // Saved queries and exclusions belong to one project, so they load once the
+    // project is known. Without a project the page loads with none of them.
+    api.listProjects().then((p) => {
+      const id = Number(filtersProject) || (p?.[0]?.id ?? 0)
+      setProjectId(id)
+      if (id <= 0) {
+        setExclusionsReady(true)
+        return
+      }
+      api.getSavedQueries(id).then(setSavedQueries).catch(() => {})
+      void loadExclusions(id)
+    }).catch(() => setExclusionsReady(true))
   }, [loadExclusions, filtersProject])
 
   // Fetch services for dropdown
@@ -188,6 +197,8 @@ export function TracesPage(): ReactElement {
         filters.service || undefined,
         filters.status && filters.status !== 'all' ? filters.status : undefined,
         minDurUs && minDurUs > 0 ? minDurUs : undefined,
+        filters.project || undefined,
+        exclusions.map((e) => e.operation),
       )
       if (seq !== groupsSeq.current) return
       setGroups(data ?? [])
@@ -200,7 +211,7 @@ export function TracesPage(): ReactElement {
     } finally {
       if (seq === groupsSeq.current) setLoading(false)
     }
-  }, [filters, setSearchParams])
+  }, [filters, exclusions, setSearchParams])
 
   const searchTraces = useCallback(
     async (newOffset: number = 0) => {
@@ -261,13 +272,12 @@ export function TracesPage(): ReactElement {
   // exclusions, so one fetch carries both them and the offset from the URL.
   useEffect(() => {
     if (initialLoadDone.current) return
+    if (!exclusionsReady) return
+    initialLoadDone.current = true
     if (viewMode === 'grouped') {
-      initialLoadDone.current = true
       void searchGroups() // eslint-disable-line react-hooks/set-state-in-effect -- data fetching is a valid effect pattern
       return
     }
-    if (!exclusionsReady) return
-    initialLoadDone.current = true
     exclusionsSearched.current = exclusions
     void searchTraces(offset)
   }, [exclusionsReady]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -311,8 +321,8 @@ export function TracesPage(): ReactElement {
     const name = describeFilter(savedExpr).slice(0, 80) || 'Unnamed query'
     setSavingQuery(true)
     try {
-      await api.createSavedQuery({ name, filters: savedExpr })
-      const updated = await api.getSavedQueries()
+      await api.createSavedQuery({ projectId, name, filters: savedExpr })
+      const updated = await api.getSavedQueries(projectId)
       setSavedQueries(updated)
     } catch {
       // ignore

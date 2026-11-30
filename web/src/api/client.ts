@@ -194,6 +194,14 @@ function qs(params: Record<string, string | number | undefined>): string {
 }
 
 /** Appends one key=value pair per value onto a query string that qs may have started (or left empty). */
+/** A helper that reads or writes one project's data refuses to run without that project, so a missing id fails loudly and never falls back to project 1. */
+function requireProjectId(projectId: number, what: string): number {
+  if (!Number.isInteger(projectId) || projectId <= 0) {
+    throw new Error(`${what} needs a project id, got ${String(projectId)}`)
+  }
+  return projectId
+}
+
 function repeatedParam(base: string, key: string, values: string[] | undefined): string {
   const parts = (values ?? []).map((v) => `${key}=${encodeURIComponent(v)}`)
   if (parts.length === 0) return base
@@ -355,9 +363,21 @@ export const api = {
       }), 'exclude_operation', params.excludeOperations)}`,
     ),
 
-  getTraceGroups: (from: string, to: string, service?: string, status?: string, minDurationUs?: number) =>
+  getTraceGroups: (
+    from: string,
+    to: string,
+    service?: string,
+    status?: string,
+    minDurationUs?: number,
+    projectId?: number | string,
+    excludeOperations?: string[],
+  ) =>
     fetchJSON<TraceGroupSummary[]>(
-      `/api/v1/traces/groups${qs({ from, to, service, status, min_duration_us: minDurationUs })}`,
+      `/api/v1/traces/groups${repeatedParam(
+        qs({ from, to, service, status, min_duration_us: minDurationUs, project_id: projectId || undefined }),
+        'exclude_operation',
+        excludeOperations,
+      )}`,
     ),
 
   getOrphanSpans: (s: TraceHealthScope) =>
@@ -417,13 +437,13 @@ export const api = {
       `/api/v1/prompts/detail${qs({ from, to, name, model, service, status, finish_reason: finishReason })}`,
     ),
 
-  getSavedQueries: (projectId = 1) =>
-    fetchJSON<SavedQuery[]>(`/api/v1/saved-queries${qs({ project_id: projectId })}`),
+  getSavedQueries: (projectId: number) =>
+    fetchJSON<SavedQuery[]>(`/api/v1/saved-queries${qs({ project_id: requireProjectId(projectId, 'saved queries') })}`),
 
-  createSavedQuery: (query: { name: string; filters?: FilterExpr }) =>
+  createSavedQuery: (query: { projectId: number; name: string; filters?: FilterExpr }) =>
     fetchJSON<{ id: number }>('/api/v1/saved-queries', {
       method: 'POST',
-      body: JSON.stringify({ projectId: 1, ...query }),
+      body: JSON.stringify({ ...query, projectId: requireProjectId(query.projectId, 'saving a query') }),
     }),
 
   deleteSavedQuery: (id: number) =>
@@ -480,15 +500,15 @@ export const api = {
   getExportUrl: (from: string, to: string, service?: string, status?: string, limit?: number) =>
     `/api/v1/export${qs({ from, to, service, status, limit })}`,
 
-  listTraceExclusions: (projectId = 1) =>
+  listTraceExclusions: (projectId: number) =>
     fetchJSON<{ id: number; projectId: number; operation: string; createdAt: string }[]>(
-      `/api/v1/trace-exclusions${qs({ project_id: projectId })}`,
+      `/api/v1/trace-exclusions${qs({ project_id: requireProjectId(projectId, 'trace exclusions') })}`,
     ),
 
-  createTraceExclusion: (operation: string, projectId = 1) =>
+  createTraceExclusion: (operation: string, projectId: number) =>
     fetchJSON<{ id: number }>('/api/v1/trace-exclusions', {
       method: 'POST',
-      body: JSON.stringify({ projectId, operation }),
+      body: JSON.stringify({ projectId: requireProjectId(projectId, 'excluding an operation'), operation }),
     }),
 
   deleteTraceExclusion: (id: number) =>
