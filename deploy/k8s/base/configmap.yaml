@@ -40,8 +40,12 @@ data:
   # Span staging (tail sampling): the writer appends consumed spans to
   # spans_staging (cheap) and a background flusher classifies whole traces off
   # the hot path, so the Redis write-queue never backs up to the cap. Validated
-  # on staging 2026-07-09. Window/GC use code defaults (90s / 900s).
+  # on staging 2026-07-09. The window uses the code default (90s). The GC
+  # backstop drops staged rows older than this many seconds whether or not the
+  # flusher reached them, so after a writer stop it must outlast the catch-up:
+  # 7200 keeps a two hour backlog (default 900).
   SPANBARN_SPAN_STAGING_ENABLED: "1"
+  SPANBARN_STAGING_MAX_AGE_SECONDS: "7200"
   # Time shards (specs/002-temporal-sharding/design.md): the writer puts logs and
   # metrics in daily files and prompts in weekly files under spanbarn.db.d/, and
   # expires them by deleting the file. Rows written to main before this was on
