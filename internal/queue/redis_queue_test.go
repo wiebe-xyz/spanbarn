@@ -217,3 +217,14 @@ func TestReclaimReturnsEveryBatchLeftBehind(t *testing.T) {
 		t.Error("the waiting batch came before the reclaimed ones")
 	}
 }
+
+func TestParseMemoryInfo(t *testing.T) {
+	info := "# Memory\r\nused_memory:805000000\r\nused_memory_human:767.7M\r\nmaxmemory:1258291200\r\nmaxmemory_policy:noeviction\r\n"
+	used, max := parseMemoryInfo(info)
+	if used != 805000000 || max != 1258291200 {
+		t.Fatalf("got used=%d max=%d", used, max)
+	}
+	if u, m := parseMemoryInfo("garbage"); u != 0 || m != 0 {
+		t.Fatalf("garbage gave %d %d", u, m)
+	}
+}

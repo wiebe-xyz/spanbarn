@@ -322,4 +322,21 @@ func registerQueueDepthGauges(ctx context.Context, rec *selfmetrics.Recorder, q 
 			return float64(q.Depths(ctx)[lbl])
 		})
 	}
+	// A queue Redis at its maxmemory refuses every claim, so the backlog stops
+	// draining. The percentage lets a board or alert rule fire well before that.
+	rec.RegisterGauge("spanbarn.queue.memory_used_bytes", nil, func() float64 {
+		used, _, _ := q.MemoryUse(ctx)
+		return float64(used)
+	})
+	rec.RegisterGauge("spanbarn.queue.memory_max_bytes", nil, func() float64 {
+		_, max, _ := q.MemoryUse(ctx)
+		return float64(max)
+	})
+	rec.RegisterGauge("spanbarn.queue.memory_used_pct", nil, func() float64 {
+		used, max, ok := q.MemoryUse(ctx)
+		if !ok || max <= 0 {
+			return 0
+		}
+		return 100 * float64(used) / float64(max)
+	})
 }

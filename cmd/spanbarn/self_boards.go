@@ -60,6 +60,9 @@ func selfBoards() []service.BoardSpec {
 			Refresh:   60,
 			Panels: []service.PanelRequest{
 				metricPanel("Write queue depth, per queue", "spanbarn.queue.depth", "queue"),
+				metricPanel("Queue Redis memory in use (bytes)", "spanbarn.queue.memory_used_bytes"),
+				metricPanel("Queue Redis memory limit (bytes)", "spanbarn.queue.memory_max_bytes"),
+				metricPanel("Queue Redis memory, share of its limit (%)", "spanbarn.queue.memory_used_pct"),
 				metricPanel("Spans held in the trace buffer", "spanbarn.trace_buffer.spans"),
 				metricPanel("Traces held in the trace buffer", "spanbarn.trace_buffer.traces"),
 				metricPanel("Spans lost from the trace buffer (total since pod start)", "spanbarn.trace_buffer.spans_lost"),

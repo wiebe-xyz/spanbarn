@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -219,6 +221,38 @@ func (q *RedisQueue) Depths(ctx context.Context) map[string]int64 {
 	add("metrics", MetricsQueueKey)
 	add("logs", LogsQueueKey)
 	return out
+}
+
+// MemoryUse reports the queue Redis memory in use and its maxmemory, both in
+// bytes. max is 0 when no limit is set. ok is false when INFO failed.
+func (q *RedisQueue) MemoryUse(ctx context.Context) (used, max int64, ok bool) {
+	info, err := q.client.Info(ctx, "memory").Result()
+	if err != nil {
+		return 0, 0, false
+	}
+	used, max = parseMemoryInfo(info)
+	return used, max, true
+}
+
+// parseMemoryInfo reads used_memory and maxmemory from an INFO memory reply.
+func parseMemoryInfo(info string) (used, max int64) {
+	for _, line := range strings.Split(info, "\n") {
+		k, v, found := strings.Cut(strings.TrimSpace(line), ":")
+		if !found {
+			continue
+		}
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			continue
+		}
+		switch k {
+		case "used_memory":
+			used = n
+		case "maxmemory":
+			max = n
+		}
+	}
+	return used, max
 }
 
 // Close releases the underlying Redis connection.
