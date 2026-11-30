@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { fetchJSON, ApiError } from './client'
+import { api, fetchJSON, ApiError } from './client'
 
 // Mock fetch globally
 const mockFetch = vi.fn()
@@ -267,5 +267,32 @@ describe('fetchJSON query_timeout retry', () => {
 
     await expect(fetchJSON('/api/v1/boards', { method: 'POST' })).rejects.toThrow(ApiError)
     expect(mockFetch).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('project-scoped helpers', () => {
+  beforeEach(() => {
+    mockFetch.mockReset()
+    mockFetch.mockImplementation(() => Promise.resolve(new Response('[]')))
+  })
+
+  it('refuse to run without a project and never read project 1', () => {
+    expect(() => api.getSavedQueries(0)).toThrow(/project id/)
+    expect(() => api.listTraceExclusions(Number.NaN)).toThrow(/project id/)
+    expect(() => api.createTraceExclusion('GET /x', 0)).toThrow(/project id/)
+    expect(() => api.createSavedQuery({ projectId: 0, name: 'q' })).toThrow(/project id/)
+    expect(mockFetch).not.toHaveBeenCalled()
+  })
+
+  it('send the project they were given', async () => {
+    await api.listTraceExclusions(7)
+    expect(String(mockFetch.mock.calls[0][0])).toContain('project_id=7')
+  })
+
+  it('send project_id and every exclusion with the grouped search', async () => {
+    await api.getTraceGroups('2026-10-01T00:00:00Z', '2026-10-02T00:00:00Z', undefined, undefined, undefined, 7, ['GET /a', 'GET /b'])
+    const url = new URL(String(mockFetch.mock.calls[0][0]), 'http://x')
+    expect(url.searchParams.get('project_id')).toBe('7')
+    expect(url.searchParams.getAll('exclude_operation')).toEqual(['GET /a', 'GET /b'])
   })
 })
