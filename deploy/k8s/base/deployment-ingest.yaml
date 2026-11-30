@@ -58,6 +58,16 @@ spec:
                   name: spanbarn-config
                   key: SPANBARN_BRANDTRACE_SITE_KEY
                   optional: true
+            # The trace buffer lives in this pod and the pod takes no
+            # spanbarn-config envFrom, so its TTL arrives by name. Without this
+            # entry the setting in the configmap reaches only the writer and
+            # rootless traces keep waiting the 600 s default.
+            - name: SPANBARN_TRACE_BUFFER_TTL_SECONDS
+              valueFrom:
+                configMapKeyRef:
+                  name: spanbarn-config
+                  key: SPANBARN_TRACE_BUFFER_TTL_SECONDS
+                  optional: true
             - name: SPANBARN_SPOOL_DIR
               value: "/tmp/spool"
             - name: SPANBARN_DB_PATH
