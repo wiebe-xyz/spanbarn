@@ -92,6 +92,15 @@ Rollback caveat, migration 12: it rebuilds `span_edges` the same way (copy into 
 
 Rollback caveat, migration 048: it rebuilds `span_ledger` with the environment in the key. A binary from before it upserts with `ON CONFLICT (bucket, project_id)`, which SQLite refuses without a matching unique index, so a rollback past this migration stops ledger writes (the ledger is the only table affected; ingest, storage and reads continue). `down048` folds the environments back into one row per bucket and project. The ledger keeps 14 days of 5-minute buckets, at most 4,032 buckets per project, so the copy is a few hundred thousand rows at most and runs in well under a second; the writer startup probe allows 605 s.
 
+## Proof contract
+
+- [ ] FR-001, FR-006: `go test ./internal/api/... ./internal/service/...` passes (`TestStampTraceEnvironmentPrecedence`, `TestStampLogAndMetricEnvironment`, `TestAPIKeyEnvironment`, `TestSetKeyEnvironment`, `TestValidateProjectSlug`, `TestProjectCreateRefusesEnvironmentSlug`).
+- [ ] FR-002, FR-008 to FR-013: `go test ./internal/api/... ./internal/aggregation/... ./internal/alert/... ./internal/repository/...` passes (`TestEvaluateErrorRateAlertHonoursItsEnvironment`, `TestMetricAccumulatorKeepsEnvironmentsApart`, `TestSpanLedgerKeepsEnvironmentsApart`).
+- [ ] FR-003 to FR-005, FR-007, FR-015 to FR-017: `go test ./internal/repository/... ./cmd/spanbarn/...` passes (`TestMergeProjectMovesCoreTablesAndRepointsKeys`, `TestMergeProjectResumesAfterAStop`, `TestMergeProjectMovesSpansFamily`, `TestMergeProjectFoldsCollidingRows`, `TestMergeArchivesTheSource`, `TestEveryProjectTableIsMerged`, `TestProjectMergeIdleGate`, `TestProjectMergeMovesRowsInShards`, `TestProjectArchiveRefusesProjectWithData`).
+- [ ] FR-005: `TestMergedProjectsRewriteOldIDs` in `internal/api` shows a read naming an archived source answers from its target.
+- [ ] FR-018 to FR-022: `go test ./internal/auth/... ./internal/api/... ./cmd/sb/...` passes (`TestAuthorizeIdentityCarriesEnvironment`, `TestKeyRejectionsEndpointReportsRevokedAndUnknownKeys`, `TestOrganizationScopeMatrix`, `TestQueryRefusesAProjectOtherThanTheKeys`, `TestProjectKeySeesOnlyItsOwnProject`).
+- [ ] After a production merge (slice 4), row counts per table before and after match the counts logged on #558, and the source project reads as archived.
+
 ## Open Questions
 
 - Decision 1 defers the per-table column to slice 2. Whether the filter needs one depends on the read timing from #457. [inferred]
