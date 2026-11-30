@@ -27,10 +27,16 @@ def load(name: str) -> dict:
 
 class DeployQueueTest(unittest.TestCase):
     def test_deploy_groups_queue_instead_of_cancelling(self):
-        for name in ("build-and-test.yml", "deploy-production.yml"):
-            concurrency = load(name).get("concurrency") or {}
-            self.assertTrue(concurrency.get("group"), f"{name} needs a concurrency group")
-            self.assertIs(concurrency.get("cancel-in-progress"), False, f"{name} must not cancel a running deploy")
+        testing = load("build-and-test.yml").get("concurrency") or {}
+        self.assertTrue(testing.get("group"), "build-and-test.yml needs a concurrency group")
+        self.assertIs(testing.get("cancel-in-progress"), False, "testing must not cancel a running deploy")
+        # Production queues at the deploy job: the two events that start the
+        # workflow for one commit must not let a no-op run replace a pending deploy.
+        production = load("deploy-production.yml")
+        self.assertNotIn("concurrency", production)
+        deploy = production["jobs"]["deploy"].get("concurrency") or {}
+        self.assertTrue(deploy.get("group"), "the production deploy job needs a concurrency group")
+        self.assertIs(deploy.get("cancel-in-progress"), False, "production must not cancel a running deploy")
 
     def test_no_deploy_job_cancels_in_progress(self):
         for name in ("build-and-test.yml", "deploy-production.yml"):
@@ -42,12 +48,11 @@ class DeployQueueTest(unittest.TestCase):
     def test_a_commit_covered_by_a_newer_tag_skips_the_deploy(self):
         jobs = load("deploy-production.yml")["jobs"]
         script = "\n".join(str(s.get("run", "")) for s in jobs["preflight"]["steps"])
-        self.assertIn("scripts/wait-release-tag.sh", script)
-        self.assertIn("covered=*", script)
-        self.assertIn("behind)", script)
-        waiter = (WORKFLOWS.parent.parent / "scripts" / "wait-release-tag.sh").read_text()
-        self.assertIn('git tag --contains "${SHA}"', waiter)
-        self.assertIn("git rev-parse origin/main", waiter)
+        self.assertIn("scripts/release-ready.sh", script)
+        self.assertIn("skip=*)", script)
+        ready = (WORKFLOWS.parent.parent / "scripts" / "release-ready.sh").read_text()
+        self.assertIn('git tag --contains "${SHA}"', ready)
+        self.assertIn("git rev-parse origin/main", ready)
         self.assertIn("needs.preflight.outputs.sha != ''", str(jobs["deploy"].get("if", "")))
 
 
