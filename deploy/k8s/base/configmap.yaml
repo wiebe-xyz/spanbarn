@@ -51,6 +51,8 @@ data:
   # seconds after its first span; with a root the decision comes 30 s after the
   # root. At the default 600 such traces became readable about ten minutes late.
   # Spans arriving later follow the decision already taken.
+  # The reader pod builds the buffer and takes this key by name
+  # (deployment-ingest.yaml); a test keeps both pods reading it.
   SPANBARN_TRACE_BUFFER_TTL_SECONDS: "90"
   # Time shards (specs/002-temporal-sharding/design.md): the writer puts logs and
   # metrics in daily files and prompts in weekly files under spanbarn.db.d/, and
