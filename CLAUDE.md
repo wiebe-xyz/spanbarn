@@ -119,7 +119,11 @@ into per-mode files (`mode_*.go`) plus shared helpers (`serve.go`,
   deploy path and not only in a `quality` job no deploy job depends on
 - `deploy-production.yml` — production rolls forward after "Build and Deploy Testing" succeeded
   (staging and E2E green), asserts the running version and rolls back on failure; a manual
-  `workflow_dispatch` with confirmation stays as the override
+  `workflow_dispatch` with confirmation stays as the override. It starts on the completion of
+  "Build and Deploy Testing" and of "Binary Release"; `scripts/release-ready.sh` decides in one
+  pass whether the commit has its green testing run and its tag, so the event that comes second
+  deploys and the first ends at once. Nothing waits on a runner, so a slow CI run delays the
+  deploy and never fails it
 - `binary-release.yml` — semver tags, .deb packages, macOS tarballs, npm/PyPI SDK publish.
   Triggered by `workflow_run` on a **successful** CI run and checks out
   `workflow_run.head_sha`, so a red build cuts no tag and publishes nothing, and the

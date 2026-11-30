@@ -1,13 +1,16 @@
 name: Deploy Production
 
-# Production rolls forward on its own once "Build and Deploy Testing" succeeded
-# for a main commit. That workflow deploys testing and staging and runs the E2E
-# gate, so a success means staging rolled out. The release tag for the same
-# commit is created by Binary Release; preflight waits for it. A manual dispatch
-# still deploys any version that is already on staging.
+# Production rolls forward on its own once a main commit is ready: "Build and
+# Deploy Testing" succeeded for it (staging rolled out, E2E green) and Binary
+# Release cut its tag. Both run for as long as a busy host needs, in either
+# order, so this workflow starts on the completion of each and
+# scripts/release-ready.sh decides in seconds whether the commit is ready. The
+# event that comes second finds it ready and deploys; the first ends at once and
+# holds no runner while the other still runs. A manual dispatch still deploys
+# any version that is already on staging.
 on:
   workflow_run:
-    workflows: ["Build and Deploy Testing"]
+    workflows: ["Build and Deploy Testing", "Binary Release"]
     types: [completed]
     branches:
       - main
@@ -23,13 +26,10 @@ on:
         type: boolean
         default: false
 
-concurrency:
-  group: deploy-production
-  cancel-in-progress: false
-
 permissions:
   contents: read
   packages: read
+  actions: read
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -45,14 +45,18 @@ jobs:
     timeout-minutes: 20
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.event == 'push' &&
-       github.event.workflow_run.conclusion == 'success')
+      (github.event.workflow_run.name == 'Build and Deploy Testing' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.conclusion == 'success') ||
+      github.event.workflow_run.name == 'Binary Release'
     outputs:
       sha: ${{ steps.resolve.outputs.sha }}
       version: ${{ steps.resolve.outputs.version }}
     env:
       HOME: /Users/wiebe
       PATH: /Users/wiebe/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
     steps:
       - name: Require confirmation
         if: github.event_name == 'workflow_dispatch'
@@ -72,29 +76,21 @@ jobs:
           set -euo pipefail
           VERSION="${{ github.event.inputs.production_version }}"
           if [ -z "${VERSION}" ]; then
-            # Automatic run: the tag Binary Release put on the tested commit.
+            # Automatic run, started by testing or by the release: deploy the
+            # tag Binary Release put on the tested commit once both are done.
+            # Anything else ends here with no sha, which skips the deploy; the
+            # event still to come starts this workflow again.
             HEAD_SHA="${{ github.event.workflow_run.head_sha }}"
-            # Binary Release tags only the head of main. A commit main moved
-            # past before its CI finished gets no tag of its own: the newer
-            # commit's tag contains it, and the run for that tag deploys it.
-            # Those cases end this job with no sha, which skips the deploy.
-            for i in $(seq 1 40); do
-              git fetch --tags --force -q
-              VERSION=$(git tag --points-at "${HEAD_SHA}" -l 'v*' --sort=-version:refname | head -1)
-              [ -n "${VERSION}" ] && break
-              NEWER=$(git tag --contains "${HEAD_SHA}" -l 'v*' --sort=-version:refname | head -1)
-              if [ -n "${NEWER}" ]; then
-                echo "::notice::${HEAD_SHA} has no tag of its own; ${NEWER} contains it and its run deploys it."
+            RESULT=$(bash scripts/release-ready.sh "${HEAD_SHA}")
+            echo "release-ready: ${RESULT}"
+            case "${RESULT}" in
+              deploy=*) VERSION="${RESULT#deploy=}" ;;
+              skip=*)
+                echo "::notice::${HEAD_SHA} is not deployed by this run (${RESULT#skip=})."
                 exit 0
-              fi
-              echo "No release tag on ${HEAD_SHA} yet (${i}/40)"
-              sleep 15
-            done
-            if [ -z "${VERSION}" ] && [ "$(git rev-parse origin/main)" != "${HEAD_SHA}" ]; then
-              echo "::notice::${HEAD_SHA} is behind main and has no tag; the run for the newer commit deploys it."
-              exit 0
-            fi
-            [ -n "${VERSION}" ] || { echo "ERROR: no release tag appeared for ${HEAD_SHA}"; exit 1; }
+                ;;
+              *) echo "ERROR: unexpected result: ${RESULT}"; exit 1 ;;
+            esac
           fi
           SHA=$(git rev-list -n1 "${VERSION}" 2>/dev/null) || \
             { echo "ERROR: Tag ${VERSION} not found in repo"; exit 1; }
@@ -115,6 +111,13 @@ jobs:
 
   deploy:
     needs: preflight
+    # Only runs that pass the preflight queue here. Each ready commit starts this
+    # workflow twice (testing and release), and the run that finds it not ready
+    # ends at once; had those runs queued at workflow level, a pending no-op run
+    # would replace a pending deploy. A running deploy is never cancelled.
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
     # Preflight leaves sha empty when a newer release covers this commit.
     if: needs.preflight.outputs.sha != ''
     runs-on: [self-hosted, build]
