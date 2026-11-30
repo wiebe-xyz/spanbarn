@@ -273,7 +273,7 @@ describe('fetchJSON query_timeout retry', () => {
 describe('project-scoped helpers', () => {
   beforeEach(() => {
     mockFetch.mockReset()
-    mockFetch.mockResolvedValue({ ok: true, status: 200, json: () => Promise.resolve([]), headers: new Headers() })
+    mockFetch.mockImplementation(() => Promise.resolve(new Response('[]')))
   })
 
   it('refuse to run without a project and never read project 1', () => {
