@@ -3,7 +3,10 @@ name: Deploy Production
 # Production rolls forward on its own once "Build and Deploy Testing" succeeded
 # for a main commit. That workflow deploys testing and staging and runs the E2E
 # gate, so a success means staging rolled out. The release tag for the same
-# commit is created by Binary Release; preflight waits for it. A manual dispatch
+# commit is created by Binary Release. Preflight waits for it by following CI and
+# Binary Release themselves (scripts/wait-release-tag.sh), so a slow CI run on a
+# busy host delays the deploy and a red CI or release run fails it, instead of
+# a fixed timer failing it. A manual dispatch
 # still deploys any version that is already on staging.
 on:
   workflow_run:
@@ -30,6 +33,7 @@ concurrency:
 permissions:
   contents: read
   packages: read
+  actions: read
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -42,7 +46,9 @@ env:
 jobs:
   preflight:
     runs-on: [self-hosted, build]
-    timeout-minutes: 20
+    # Covers the wait for CI and the release (scripts/wait-release-tag.sh gives
+    # up after 3 hours) plus the image checks.
+    timeout-minutes: 200
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.event == 'push' &&
@@ -53,6 +59,8 @@ jobs:
     env:
       HOME: /Users/wiebe
       PATH: /Users/wiebe/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
     steps:
       - name: Require confirmation
         if: github.event_name == 'workflow_dispatch'
@@ -73,28 +81,26 @@ jobs:
           VERSION="${{ github.event.inputs.production_version }}"
           if [ -z "${VERSION}" ]; then
             # Automatic run: the tag Binary Release put on the tested commit.
+            # CI and Binary Release run after the testing deploy and take as
+            # long as the host needs, so the wait follows their real state and
+            # ends red only when one of them ended without a tag. Binary
+            # Release tags only the head of main: a commit main moved past gets
+            # no tag of its own, and the run for the newer commit deploys it.
             HEAD_SHA="${{ github.event.workflow_run.head_sha }}"
-            # Binary Release tags only the head of main. A commit main moved
-            # past before its CI finished gets no tag of its own: the newer
-            # commit's tag contains it, and the run for that tag deploys it.
-            # Those cases end this job with no sha, which skips the deploy.
-            for i in $(seq 1 40); do
-              git fetch --tags --force -q
-              VERSION=$(git tag --points-at "${HEAD_SHA}" -l 'v*' --sort=-version:refname | head -1)
-              [ -n "${VERSION}" ] && break
-              NEWER=$(git tag --contains "${HEAD_SHA}" -l 'v*' --sort=-version:refname | head -1)
-              if [ -n "${NEWER}" ]; then
-                echo "::notice::${HEAD_SHA} has no tag of its own; ${NEWER} contains it and its run deploys it."
+            git fetch --tags --force -q
+            RESULT=$(bash scripts/wait-release-tag.sh "${HEAD_SHA}")
+            case "${RESULT}" in
+              tag=*) VERSION="${RESULT#tag=}" ;;
+              covered=*)
+                echo "::notice::${HEAD_SHA} has no tag of its own; ${RESULT#covered=} contains it and its run deploys it."
                 exit 0
-              fi
-              echo "No release tag on ${HEAD_SHA} yet (${i}/40)"
-              sleep 15
-            done
-            if [ -z "${VERSION}" ] && [ "$(git rev-parse origin/main)" != "${HEAD_SHA}" ]; then
-              echo "::notice::${HEAD_SHA} is behind main and has no tag; the run for the newer commit deploys it."
-              exit 0
-            fi
-            [ -n "${VERSION}" ] || { echo "ERROR: no release tag appeared for ${HEAD_SHA}"; exit 1; }
+                ;;
+              behind)
+                echo "::notice::${HEAD_SHA} is behind main and has no tag; the run for the newer commit deploys it."
+                exit 0
+                ;;
+              *) echo "ERROR: unexpected wait result: ${RESULT}"; exit 1 ;;
+            esac
           fi
           SHA=$(git rev-list -n1 "${VERSION}" 2>/dev/null) || \
             { echo "ERROR: Tag ${VERSION} not found in repo"; exit 1; }

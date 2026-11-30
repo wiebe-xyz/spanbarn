@@ -42,8 +42,12 @@ class DeployQueueTest(unittest.TestCase):
     def test_a_commit_covered_by_a_newer_tag_skips_the_deploy(self):
         jobs = load("deploy-production.yml")["jobs"]
         script = "\n".join(str(s.get("run", "")) for s in jobs["preflight"]["steps"])
-        self.assertIn('git tag --contains "${HEAD_SHA}"', script)
-        self.assertIn("git rev-parse origin/main", script)
+        self.assertIn("scripts/wait-release-tag.sh", script)
+        self.assertIn("covered=*", script)
+        self.assertIn("behind)", script)
+        waiter = (WORKFLOWS.parent.parent / "scripts" / "wait-release-tag.sh").read_text()
+        self.assertIn('git tag --contains "${SHA}"', waiter)
+        self.assertIn("git rev-parse origin/main", waiter)
         self.assertIn("needs.preflight.outputs.sha != ''", str(jobs["deploy"].get("if", "")))
 
 
