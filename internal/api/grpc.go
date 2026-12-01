@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
+	"github.com/wiebe-xyz/spanbarn/internal/auth"
 	"github.com/wiebe-xyz/spanbarn/internal/observability"
 
 	collectorlogspb "go.opentelemetry.io/proto/otlp/collector/logs/v1"
@@ -153,6 +155,9 @@ func grpcAuthInterceptor(s *Server) grpc.UnaryServerInterceptor {
 
 		if s.authorizer != nil {
 			ident, err := s.authorizer.AuthorizeIdentity(key)
+			if errors.Is(err, auth.ErrKeyLookupFailed) {
+				return nil, status.Error(codes.Unavailable, "api key check unavailable, retry")
+			}
 			if err != nil {
 				return nil, refuse("invalid api key")
 			}

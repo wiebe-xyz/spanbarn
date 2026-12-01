@@ -1,7 +1,9 @@
 package api
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -32,6 +34,9 @@ type repoKeys struct{ repo *repository.Repository }
 
 func (k repoKeys) GetAPIKeyByHash(hash string) (auth.APIKeyRecord, error) {
 	r, err := k.repo.GetAPIKeyByHash(hash)
+	if errors.Is(err, sql.ErrNoRows) {
+		return auth.APIKeyRecord{}, auth.ErrKeyNotFound
+	}
 	return auth.APIKeyRecord{ID: r.ID, ProjectID: r.ProjectID, Scope: r.Scope}, err
 }
 func (k repoKeys) TouchAPIKey(int64) error { return nil }

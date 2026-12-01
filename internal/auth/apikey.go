@@ -14,6 +14,12 @@ import (
 // ErrUnauthorized is returned when an API key is not valid.
 var ErrUnauthorized = errors.New("unauthorized")
 
+// ErrKeyLookupFailed is returned when the key store could not answer (a
+// database in recovery, a timeout). It says nothing about the key, so callers
+// answer 503 and the exporter retries; ErrUnauthorized stays the verdict for a
+// key no stored key matches.
+var ErrKeyLookupFailed = errors.New("api key lookup failed")
+
 // KeyLookup abstracts the repository methods needed for API key auth.
 type KeyLookup interface {
 	GetAPIKeyByHash(keyHash string) (APIKeyRecord, error)
@@ -107,7 +113,11 @@ func (a *Authorizer) AuthorizeIdentity(key string) (Identity, error) {
 			}
 			return Identity{ProjectID: rec.ProjectID, Scope: rec.Scope, Environment: rec.Environment, KeyID: rec.ID}, nil
 		}
-		if errors.Is(err, ErrKeyNotFound) && a.rejections != nil {
+		if !errors.Is(err, ErrKeyNotFound) {
+			a.logger.Warn("api key lookup failed", "error", err)
+			return Identity{}, fmt.Errorf("%w: %v", ErrKeyLookupFailed, err)
+		}
+		if a.rejections != nil {
 			a.rejections.Reject(hexHash[:KeyFingerprintLen])
 		}
 	}
