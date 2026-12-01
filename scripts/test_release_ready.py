@@ -134,6 +134,22 @@ class WorkflowWiringTest(unittest.TestCase):
         self.assertIn("'Build and Deploy Testing'", condition)
         self.assertIn("conclusion == 'success'", condition)
 
+    def test_a_second_ready_event_does_not_deploy_again(self):
+        steps = self.wf["jobs"]["deploy"]["steps"]
+        live = steps[0]
+        self.assertEqual(live.get("id"), "live")
+        self.assertEqual(live.get("if"), "github.event_name == 'workflow_run'")
+        self.assertIn("/api/v1/version", live["run"])
+        self.assertIn("skip=true", live["run"])
+        for step in steps[1:]:
+            name = step.get("name") or step.get("uses")
+            self.assertIn("steps.live.outputs.skip != 'true'", str(step.get("if", "")), f"{name} must follow the skip")
+
+    def test_the_deploy_job_holds_the_production_group(self):
+        group = self.wf["jobs"]["deploy"]["concurrency"]
+        self.assertEqual(group["group"], "deploy-production")
+        self.assertIs(group["cancel-in-progress"], False)
+
 
 if __name__ == "__main__":
     unittest.main()
