@@ -128,9 +128,26 @@ jobs:
       HOME: /Users/wiebe
       PATH: /Users/wiebe/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
     steps:
+      # Testing and the release can finish together, and each starts this
+      # workflow. The one that deploys second finds production on its commit and
+      # does nothing, so the pods are not restarted twice. A manual dispatch
+      # always deploys.
+      - name: Skip when production already serves this commit
+        id: live
+        if: github.event_name == 'workflow_run'
+        run: |
+          LIVE=$(curl -fsS --max-time 15 https://spanbarn.wiebe.xyz/api/v1/version 2>/dev/null |
+            sed -nE 's/.*"commit":"([^"]+)".*/\1/p' || true)
+          if [ "${LIVE}" = "${{ needs.preflight.outputs.sha }}" ]; then
+            echo "::notice::production already serves ${LIVE}; nothing to deploy"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/checkout@v6
+        if: steps.live.outputs.skip != 'true'
 
       - name: Transfer manifests
+        if: steps.live.outputs.skip != 'true'
         run: |
           set -euo pipefail
           ssh -o StrictHostKeyChecking=no -o ServerAliveInterval=15 -o ServerAliveCountMax=4 "${K3S_USER}@${K3S_HOST}" \
@@ -139,6 +156,7 @@ jobs:
             "${K3S_USER}@${K3S_HOST}:/tmp/spanbarn-deploy/deploy"
 
       - name: Record the running release
+        if: steps.live.outputs.skip != 'true'
         id: record
         run: |
           set -euo pipefail
@@ -158,12 +176,14 @@ jobs:
           fi
 
       - name: Ensure namespace exists
+        if: steps.live.outputs.skip != 'true'
         run: |
           set -euo pipefail
           ssh -o StrictHostKeyChecking=no -o ServerAliveInterval=15 -o ServerAliveCountMax=4 "${K3S_USER}@${K3S_HOST}" \
             "kubectl apply -f /tmp/spanbarn-deploy/deploy/k8s/production/namespace.yaml"
 
       - name: Decrypt and apply secrets
+        if: steps.live.outputs.skip != 'true'
         env:
           SOPS_AGE_KEY: ${{ secrets.SOPS_AGE_KEY_PRODUCTION }}
         run: |
@@ -173,12 +193,14 @@ jobs:
             "kubectl apply -f -"
 
       - name: Drop retired secret keys
+        if: steps.live.outputs.skip != 'true'
         run: |
           set -euo pipefail
           ssh -o StrictHostKeyChecking=no -o ServerAliveInterval=15 -o ServerAliveCountMax=4 "${K3S_USER}@${K3S_HOST}" \
             "sh /tmp/spanbarn-deploy/deploy/scripts/drop-secret-keys.sh ${NAMESPACE} spanbarn-secrets /tmp/spanbarn-deploy/deploy/k8s/retired-secret-keys.txt"
 
       - name: Create GHCR pull secret
+        if: steps.live.outputs.skip != 'true'
         run: |
           set -euo pipefail
           ssh -o StrictHostKeyChecking=no -o ServerAliveInterval=15 -o ServerAliveCountMax=4 "${K3S_USER}@${K3S_HOST}" "
@@ -191,6 +213,7 @@ jobs:
           "
 
       - name: Apply manifests and roll out
+        if: steps.live.outputs.skip != 'true'
         id: apply
         run: |
           set -euo pipefail
@@ -221,10 +244,11 @@ jobs:
           "
 
       - name: Smoke production through its public hostname
+        if: steps.live.outputs.skip != 'true'
         run: bash scripts/smoke.sh https://spanbarn.wiebe.xyz "${{ needs.preflight.outputs.version }}" "${{ needs.preflight.outputs.sha }}"
 
       - name: Roll back to the recorded release
-        if: failure() && steps.record.outcome == 'success'
+        if: failure() && steps.record.outcome == 'success' && steps.live.outputs.skip != 'true'
         env:
           STATE: ${{ steps.record.outputs.state }}
           PREV_VERSION: ${{ steps.record.outputs.prev_version }}
@@ -243,7 +267,7 @@ jobs:
           fi
 
       - name: Post release marker to BugBarn
-        if: vars.BUGBARN_ENDPOINT != ''
+        if: vars.BUGBARN_ENDPOINT != '' && steps.live.outputs.skip != 'true'
         env:
           BUGBARN_ENDPOINT: ${{ vars.BUGBARN_ENDPOINT }}
           BUGBARN_API_KEY: ${{ secrets.SPANBARN_BUGBARN_API_KEY }}
@@ -260,6 +284,7 @@ jobs:
             }" || echo "BugBarn release marker skipped"
 
       - name: Summary
+        if: steps.live.outputs.skip != 'true'
         run: |
           echo "## Production Deploy Complete" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
