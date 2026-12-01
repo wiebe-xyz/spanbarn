@@ -19,12 +19,17 @@ func (e codedErr) Code() int     { return e.code }
 type flakyDriver struct {
 	code     int
 	failures int32
-	calls    atomic.Int32
-	opens    atomic.Int32
+	// openFailures is how many opens fail with code before one succeeds.
+	openFailures int32
+	calls        atomic.Int32
+	opens        atomic.Int32
 }
 
 func (d *flakyDriver) Open(string) (driver.Conn, error) {
-	d.opens.Add(1)
+	if d.opens.Add(1) <= d.openFailures {
+		// The driver wraps a failing connection hook the same way.
+		return nil, fmt.Errorf("connection hook: %w", codedErr{d.code})
+	}
 	return &flakyConn{d: d}, nil
 }
 
@@ -72,6 +77,32 @@ func TestReadonlyRecoveryIsRetriedOnFreshConnection(t *testing.T) {
 	}
 	if got := d.opens.Load(); got < 2 {
 		t.Fatalf("opened %d connections, want a fresh one per retry", got)
+	}
+}
+
+func TestReadonlyRecoveryInTheConnectionHookIsRetried(t *testing.T) {
+	d := &flakyDriver{code: sqliteReadonlyRecovery, openFailures: 2}
+	db := flakyDB(d)
+	defer db.Close()
+	var n int
+	if err := db.QueryRow(`SELECT 1`).Scan(&n); err != nil {
+		t.Fatalf("query failed although the hook recovered: %v", err)
+	}
+	if got := d.opens.Load(); got != 3 {
+		t.Fatalf("opened %d connections, want 3 (two failed hooks, one good)", got)
+	}
+}
+
+func TestOtherOpenErrorsSurface(t *testing.T) {
+	d := &flakyDriver{code: 1, openFailures: 5}
+	db := flakyDB(d)
+	defer db.Close()
+	var n int
+	if err := db.QueryRow(`SELECT 1`).Scan(&n); err == nil {
+		t.Fatal("expected the open error to surface")
+	}
+	if got := d.opens.Load(); got != 1 {
+		t.Fatalf("opened %d times, want 1", got)
 	}
 }
 
