@@ -61,12 +61,26 @@ func recoverErr(ctx context.Context, err error) error {
 	return driver.ErrBadConn
 }
 
+// recoverOpenErr is recoverErr for an open, which has no context to wait on.
+func recoverOpenErr(err error) error {
+	if !isReadonlyRecovery(err) {
+		return err
+	}
+	time.Sleep(recoverRetryDelay)
+	return driver.ErrBadConn
+}
+
 type recoverDriverImpl struct{ inner driver.Driver }
 
 func (d recoverDriverImpl) Open(name string) (driver.Conn, error) {
 	c, err := d.inner.Open(name)
 	if err != nil {
-		return nil, err
+		// The connection hook reads the main file to decide on attachments, and
+		// that read gets SQLITE_READONLY_RECOVERY like any other while the file
+		// is in WAL recovery. It surfaces here as a failed open, which database/sql
+		// does not retry unless it is ErrBadConn (SPA-95, #632: saved trace
+		// exclusions failed to load and the search ran without them).
+		return nil, recoverOpenErr(err)
 	}
 	return &recoverConn{Conn: c}, nil
 }
