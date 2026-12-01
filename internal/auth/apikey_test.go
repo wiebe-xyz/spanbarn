@@ -21,7 +21,7 @@ func (m *mockKeyLookup) GetAPIKeyByHash(hash string) (APIKeyRecord, error) {
 	if rec, ok := m.keys[hash]; ok {
 		return rec, nil
 	}
-	return APIKeyRecord{}, errors.New("not found")
+	return APIKeyRecord{}, ErrKeyNotFound
 }
 
 func (m *mockKeyLookup) TouchAPIKey(id int64) error {
@@ -171,5 +171,22 @@ func TestAuthorizeIdentityCarriesEnvironment(t *testing.T) {
 	}
 	if _, err := a.AuthorizeIdentity("nope"); err == nil {
 		t.Error("unknown key authorised")
+	}
+}
+
+type failingLookup struct{ mockKeyLookup }
+
+func (*failingLookup) GetAPIKeyByHash(string) (APIKeyRecord, error) {
+	return APIKeyRecord{}, errors.New("database is locked")
+}
+
+func TestAuthorizeLookupFailureIsNotAVerdictOnTheKey(t *testing.T) {
+	a := NewAuthorizer("", &failingLookup{}, nil)
+	_, _, err := a.Authorize("any-key")
+	if !errors.Is(err, ErrKeyLookupFailed) {
+		t.Fatalf("expected ErrKeyLookupFailed, got %v", err)
+	}
+	if errors.Is(err, ErrUnauthorized) {
+		t.Fatal("a store failure must not read as an unknown key")
 	}
 }

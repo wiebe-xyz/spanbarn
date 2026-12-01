@@ -101,7 +101,7 @@ func APIKeyMiddleware(authorizer *auth.Authorizer) func(http.Handler) http.Handl
 
 			ident, err := authorizer.AuthorizeIdentity(key)
 			if err != nil {
-				writeError(w, http.StatusUnauthorized, "invalid API key", "")
+				writeKeyError(w, err)
 				return
 			}
 
@@ -175,7 +175,7 @@ func SessionOrReadKey(sessions *session.Service, authorizer *auth.Authorizer, oi
 func serveAPIKey(w http.ResponseWriter, r *http.Request, next http.Handler, authorizer *auth.Authorizer, key string) {
 	ident, err := authorizer.AuthorizeIdentity(key)
 	if err != nil {
-		writeError(w, http.StatusUnauthorized, "invalid API key", "")
+		writeKeyError(w, err)
 		return
 	}
 	projectID, scope := ident.ProjectID, ident.Scope
@@ -271,4 +271,16 @@ func sessionToken(r *http.Request) string {
 		return cookie.Value
 	}
 	return bearerToken(r)
+}
+
+// writeKeyError answers a failed key check: 503 with Retry-After when the key
+// store could not answer (the key was not judged), 401 for a key that no stored
+// key matches. Exporters retry a 503 and drop a 401.
+func writeKeyError(w http.ResponseWriter, err error) {
+	if errors.Is(err, auth.ErrKeyLookupFailed) {
+		w.Header().Set("Retry-After", "5")
+		writeError(w, http.StatusServiceUnavailable, "API key check unavailable, retry", "")
+		return
+	}
+	writeError(w, http.StatusUnauthorized, "invalid API key", "")
 }

@@ -76,6 +76,36 @@ func TestAPIKeyMiddlewareInvalidKey(t *testing.T) {
 	}
 }
 
+// brokenKeyLookup is a key store that cannot answer, as a database in WAL
+// recovery cannot.
+type brokenKeyLookup struct{}
+
+func (brokenKeyLookup) GetAPIKeyByHash(string) (auth.APIKeyRecord, error) {
+	return auth.APIKeyRecord{}, errors.New("connection hook: attempt to write a readonly database (264)")
+}
+func (brokenKeyLookup) TouchAPIKey(int64) error { return nil }
+
+// A key the store could not look up was not judged: the exporter gets a 503 it
+// retries, and a stored key's absence stays a 401.
+func TestAPIKeyMiddlewareAnswers503WhenTheKeyStoreFails(t *testing.T) {
+	authorizer := auth.NewAuthorizer("", brokenKeyLookup{}, nil)
+	handler := APIKeyMiddleware(authorizer)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("handler should not be called")
+	}))
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("X-SpanBarn-Api-Key", "some-key")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503, got %d", rec.Code)
+	}
+	if rec.Header().Get("Retry-After") == "" {
+		t.Error("expected a Retry-After header")
+	}
+}
+
 func TestSessionMiddleware(t *testing.T) {
 	svc, _ := newTestSessions(t)
 	token := mintSession(t, svc, "admin")
@@ -140,7 +170,7 @@ func (f *fakeKeyLookup) GetAPIKeyByHash(keyHash string) (auth.APIKeyRecord, erro
 	if keyHash == f.hash {
 		return f.rec, nil
 	}
-	return auth.APIKeyRecord{}, auth.ErrUnauthorized
+	return auth.APIKeyRecord{}, auth.ErrKeyNotFound
 }
 
 func (f *fakeKeyLookup) TouchAPIKey(int64) error { return nil }

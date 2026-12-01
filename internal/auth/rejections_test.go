@@ -43,8 +43,8 @@ func TestAuthorizerDoesNotReportWhatIsNoVerdictOnTheKey(t *testing.T) {
 	busy := lookupFunc(func(string) (APIKeyRecord, error) { return APIKeyRecord{}, errors.New("database is locked") })
 	a := NewAuthorizer("", busy, discardLogger())
 	a.SetRejectionSink(sink)
-	if _, err := a.AuthorizeIdentity("some-key"); !errors.Is(err, ErrUnauthorized) {
-		t.Fatalf("err = %v, want unauthorized", err)
+	if _, err := a.AuthorizeIdentity("some-key"); !errors.Is(err, ErrKeyLookupFailed) {
+		t.Fatalf("err = %v, want a lookup failure", err)
 	}
 	if _, err := a.AuthorizeIdentity("  "); !errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("empty key: err = %v, want unauthorized", err)

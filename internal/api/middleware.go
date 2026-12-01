@@ -248,7 +248,7 @@ func authorizerOrBearerAuth(a *auth.Authorizer, next http.Handler) http.Handler 
 		}
 		ident, err := a.AuthorizeIdentity(key)
 		if err != nil {
-			writeError(w, http.StatusUnauthorized, "invalid API key", "")
+			writeKeyError(w, err)
 			return
 		}
 		recordKeyCaller(r, ident)

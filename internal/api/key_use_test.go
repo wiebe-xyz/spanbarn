@@ -29,7 +29,7 @@ func (f fakeKeyStore) GetAPIKeyByHash(h string) (auth.APIKeyRecord, error) {
 	if h == f.hash {
 		return f.record, nil
 	}
-	return auth.APIKeyRecord{}, http.ErrNoCookie
+	return auth.APIKeyRecord{}, auth.ErrKeyNotFound
 }
 
 func (fakeKeyStore) TouchAPIKey(int64) error { return nil }
