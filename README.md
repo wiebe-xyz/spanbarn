@@ -301,7 +301,8 @@ project automatically.
 | `SPANBARN_SELF_ENDPOINT` | | Self-reporting endpoint |
 | `SPANBARN_SELF_API_KEY` | | Self-reporting API key |
 | `SPANBARN_ENVIRONMENT` | | Deployment environment tag (e.g. `production`) |
-| `SPANBARN_MODE` | | `ingest` to run as an ingest-only forwarding pod |
+| `SPANBARN_MODE` | `standalone` | `standalone`: one process does everything. `writer` and `reader`: the split used in the k8s deploy, joined by a Redis write queue. `ingest`: legacy forwarder to a writer over HTTP. See [Architecture](#architecture) |
+| `SPANBARN_REDIS_QUEUE_URL` | | Redis used as the write queue (required for `writer` and `reader`; separate from `SPANBARN_REDIS_URL`) |
 | `SPANBARN_WRITER_URL` | | Writer pod URL (required when `SPANBARN_MODE=ingest`) |
 | `SPANBARN_ADMIN_PASSWORD_BCRYPT` | | Pre-hashed bcrypt password for the admin user |
 | `SPANBARN_REDIS_URL` | | Redis URL for distributed rate limiting and caching |
@@ -530,6 +531,17 @@ Two properties worth knowing:
   `PRAGMA auto_vacuum=INCREMENTAL; VACUUM;`.
 
 ## Architecture
+
+`SPANBARN_MODE` selects what a process does. The default, `standalone`, runs
+everything below in one process and needs no Redis; Docker Compose and small
+installs use it. The k8s deploy splits it in two:
+
+- `reader` accepts OTLP, serves the read-only dashboard API and publishes
+  batches to the Redis write queue. It opens SQLite read-only.
+- `writer` drains the queue, is the only process that writes SQLite, runs
+  retention and aggregation, and serves the full API.
+
+Both mount the same data volume. The diagram shows the `standalone` flow.
 
 ```
 SDK/OTLP → POST /v1/traces or /api/v1/spans

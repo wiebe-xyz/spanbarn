@@ -71,9 +71,12 @@ on the new file. Ingest waits in the Redis write queue meanwhile.
    kubectl -n spanbarn-<env> scale deployment/spanbarn --replicas=0
    ```
 
-2. **Start a pod on the volume.** `spanbarn-data` is ReadWriteOnce, so the pod
-   must run on the node that holds it (the same technique as the 2026-07-11
-   storage migration). Any image with `sqlite3` works:
+2. **Start a pod on the volume.** The claim is ReadWriteOnce, so the pod must
+   run on the node that holds it (the same technique as the 2026-07-11 storage
+   migration). Testing and staging mount `spanbarn-data`. Production mounts
+   `spanbarn-fast-ssd2` on ssd2, so there use that claim name and add the node
+   selector and toleration from `deploy/k8s/production/patch-ssd2.yaml` to the
+   overrides (see `placement.md`). Any image with `sqlite3` works:
    ```
    kubectl -n spanbarn-<env> run compact-main --rm -it --restart=Never \
      --image=alpine:3.20 \

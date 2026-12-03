@@ -1,6 +1,9 @@
 # One-time cluster-setup resource — apply manually, NOT part of the rolling deploy.
 #
-# Production SQLite lives on a HARD-CAPPED 10 GB ext4 loopback on the layer7-prod
+# Since the ssd2 move (2026-11-30) production no longer mounts this volume; it is
+# kept as the way back (deploy/docs/placement.md). The text below describes it.
+#
+# Production SQLite lived on a HARD-CAPPED 10 GB ext4 loopback on the layer7-prod
 # ROOT SSD (vda), not the slow vdb network volume. The loopback both makes SQLite
 # fast (SSD random I/O) and hard-bounds spanbarn's disk use so a Litestream local
 # cache runaway (cf. the 117 GB staging incident) can only fill its own 10 GB, never

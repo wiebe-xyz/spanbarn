@@ -47,7 +47,7 @@ start is faster than fighting whatever's currently wrong with it.
    below, and `AWS_DEFAULT_REGION=auto`.)
 
 3. **Replace the live DB.** From a shell with access to the PVC (e.g. a
-   temporary debug pod mounting `spanbarn-data`, same technique used for the
+   temporary debug pod mounting the data claim (`spanbarn-fast-ssd2` in production, see `placement.md`; `spanbarn-data` elsewhere), same technique used for the
    2026-07-11 storage migration — see project memory), remove the existing
    `spanbarn.db` / `spanbarn.db-wal` / `spanbarn.db-shm` and copy the
    downloaded snapshot in as `spanbarn.db`:
