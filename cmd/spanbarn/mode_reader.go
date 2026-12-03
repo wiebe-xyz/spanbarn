@@ -91,7 +91,8 @@ func runReaderMode(cfg config.Config, logger *slog.Logger) error {
 	if cfg.DBPath != "" {
 		db, dbErr := openReadDB(cfg)
 		if dbErr != nil {
-			logger.Warn("read-only DB unavailable, dashboard reads disabled", "error", dbErr)
+			logger.Warn("read-only DB unavailable, dashboard reads disabled and stored API keys answer 503", "error", dbErr)
+			keyLookup = unopenedKeyLookup{cause: dbErr}
 		} else {
 			defer db.Close()
 			roRepo = repository.NewReadOnlyRepository(db.DB)
