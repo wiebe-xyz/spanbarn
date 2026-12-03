@@ -29,11 +29,11 @@ make dev      # docker compose up --build
 
 ## Architecture
 
-- **Go binary** (`cmd/spanbarn/main.go`) — single process, no external DB
+- **Go binary** (`cmd/spanbarn/main.go`) — `SPANBARN_MODE` picks `standalone` (default, one process), or the k8s split of one `writer` and a `reader` joined by a Redis write queue; `ingest` is a legacy forwarder. No external database
 - **SQLite**, no continuous replication — disaster recovery is a periodic
   settings-only snapshot shipped to S3, not full-DB WAL streaming (see
   `deploy/docs/disaster-recovery.md`)
-- **Spool-based ingest** — in-memory queue → NDJSON WAL → background worker → SQLite
+- **Spool-based ingest** — in `standalone`: in-memory queue → NDJSON WAL → background worker → SQLite. In the split deploy the `reader` publishes to the Redis write queue and only the `writer` writes SQLite
 - **React + Vite frontend** (`web/`) — served by Caddy/Nginx
 - **SDKs** (`sdks/`) — JavaScript, Go, Python
 
@@ -131,6 +131,6 @@ into per-mode files (`mode_*.go`) plus shared helpers (`serve.go`,
 
 ## Deployment
 
-- K8s on k3s (nijmegen cluster for testing/staging, layer7 for production)
+- K8s on k3s (nijmegen cluster for testing/staging, layer7 for production). In production the writer, the reader and the settings snapshot job run on node ssd2; web and both Redis run on layer7-prod (`deploy/docs/placement.md`)
 - GHCR for container images
 - SOPS + age for secret encryption
