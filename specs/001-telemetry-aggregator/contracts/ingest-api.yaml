@@ -39,7 +39,7 @@ paths:
         '429':
           description: Rate limited
         '503':
-          description: The key store could not answer (database in recovery); the key was not judged, retry after Retry-After
+          description: The key store could not answer (database in recovery, or not open on this pod); the key was not judged, retry after Retry-After
 
   /v1/traces:
     post:
