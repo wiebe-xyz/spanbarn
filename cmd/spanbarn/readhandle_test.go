@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
@@ -12,6 +13,13 @@ import (
 	"github.com/wiebe-xyz/spanbarn/internal/repository"
 	"github.com/wiebe-xyz/spanbarn/internal/repository/engine"
 )
+
+func requireWired(t *testing.T, read readSide) {
+	t.Helper()
+	if read.repo == nil || read.query == nil || read.sessions == nil || read.users == nil || read.cache == nil {
+		t.Fatalf("read side not wired: %+v", read)
+	}
+}
 
 // A reader whose database cannot be opened at start needs no restart: the
 // handle connects on use, so the same one judges keys once the file can be
@@ -25,12 +33,15 @@ func TestReadHandleRecoversOnceTheDatabaseCanBeOpened(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	db, err := openReadDB(cfg)
+	logger := slog.New(slog.DiscardHandler)
+	cfg.QueryTimeoutSeconds = 5
+	read, err := openReadSide(cfg, nil, logger)
 	if err != nil {
-		t.Fatalf("open read handle: %v", err)
+		t.Fatalf("open read side: %v", err)
 	}
-	t.Cleanup(func() { db.Close() })
-	authorizer := auth.NewAuthorizer("", newReadOnlyKeyLookup(repository.NewReadOnlyRepository(db.DB), nil, nil), nil)
+	t.Cleanup(read.Close)
+	requireWired(t, read)
+	authorizer := auth.NewAuthorizer("", read.keys, logger)
 
 	if _, err := authorizer.AuthorizeIdentity("stored-key"); !errors.Is(err, auth.ErrKeyLookupFailed) {
 		t.Fatalf("blocked database: err = %v, want a lookup failure", err)
@@ -60,4 +71,14 @@ func TestReadHandleRecoversOnceTheDatabaseCanBeOpened(t *testing.T) {
 	if err != nil || ident.ProjectID != project.ID {
 		t.Fatalf("same handle after the database appeared: ident = %+v, err = %v", ident, err)
 	}
+}
+
+// Without a database path a pod has no read side, and keys are judged by the
+// static key alone.
+func TestNoReadSideWithoutADatabasePath(t *testing.T) {
+	read, err := openReadSide(config.Config{}, nil, slog.New(slog.DiscardHandler))
+	if err != nil || read.repo != nil || read.keys != nil || read.query != nil || read.cache != nil {
+		t.Fatalf("read = %+v, err = %v", read, err)
+	}
+	read.Close()
 }
