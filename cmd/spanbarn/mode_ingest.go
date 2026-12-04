@@ -63,19 +63,17 @@ func runIngestMode(cfg config.Config, logger *slog.Logger) error {
 		keyLookup auth.KeyLookup
 	)
 	if cfg.DBPath != "" {
-		db, dbErr := openReadDB(cfg)
-		if dbErr != nil {
-			logger.Warn("read-only DB unavailable, API key validation limited to static key, stored keys answer 503", "error", dbErr)
-			keyLookup = unopenedKeyLookup{cause: dbErr}
-		} else {
-			defer db.Close()
-			roRepo = repository.NewReadOnlyRepository(db.DB)
-			if cfg.QueryTimeoutSeconds > 0 {
-				roRepo.SetQueryTimeout(time.Duration(cfg.QueryTimeoutSeconds) * time.Second)
-			}
-			keyLookup = newReadOnlyKeyLookup(roRepo, nil, logger)
-			logger.Info("read-only DB attached for failover reads", "path", cfg.DBPath)
+		db, err := openReadDB(cfg)
+		if err != nil {
+			return fmt.Errorf("open read-only database: %w", err)
 		}
+		defer db.Close()
+		roRepo = repository.NewReadOnlyRepository(db.DB)
+		if cfg.QueryTimeoutSeconds > 0 {
+			roRepo.SetQueryTimeout(time.Duration(cfg.QueryTimeoutSeconds) * time.Second)
+		}
+		keyLookup = newReadOnlyKeyLookup(roRepo, nil, logger)
+		logger.Info("read-only DB attached for failover reads", "path", cfg.DBPath)
 	}
 	authorizer := auth.NewAuthorizer(staticKeyHash(cfg), keyLookup, logger)
 

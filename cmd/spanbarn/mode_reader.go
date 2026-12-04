@@ -89,30 +89,30 @@ func runReaderMode(cfg config.Config, logger *slog.Logger) error {
 		queryCache *cache.Cache
 	)
 	if cfg.DBPath != "" {
-		db, dbErr := openReadDB(cfg)
-		if dbErr != nil {
-			logger.Warn("read-only DB unavailable, dashboard reads disabled and stored API keys answer 503", "error", dbErr)
-			keyLookup = unopenedKeyLookup{cause: dbErr}
-		} else {
-			defer db.Close()
-			roRepo = repository.NewReadOnlyRepository(db.DB)
-			if cfg.QueryTimeoutSeconds > 0 {
-				roRepo.SetQueryTimeout(time.Duration(cfg.QueryTimeoutSeconds) * time.Second)
-			}
-			defer startShardReaders(readerCtx, &wg, cfg, db, roRepo, logger).Close()
-			keyLookup = newReadOnlyKeyLookup(roRepo, writeQueue, logger)
-
-			sessions = newSessionService(roRepo, cfg, logger)
-			userAuth = auth.NewUserAuthenticator(&userLookupAdapter{repo: roRepo}, logger)
-			querySvc = service.NewQueryService(roRepo, logger, tracebuffer.NewCachedRatioLookup(roRepo, time.Minute))
-			applySpanRollupReads(querySvc, cfg)
-
-			queryCache = newQueryCache(cfg, logger, false)
-			querySvc.SetCache(queryCache)
-			defer queryCache.Close()
-
-			logger.Info("read-only DB attached for dashboard", "path", cfg.DBPath)
+		// The handle connects on use: a database that cannot be opened yet
+		// fails the queries, not this call, and they recover by themselves.
+		db, err := openReadDB(cfg)
+		if err != nil {
+			return fmt.Errorf("open read-only database: %w", err)
 		}
+		defer db.Close()
+		roRepo = repository.NewReadOnlyRepository(db.DB)
+		if cfg.QueryTimeoutSeconds > 0 {
+			roRepo.SetQueryTimeout(time.Duration(cfg.QueryTimeoutSeconds) * time.Second)
+		}
+		defer startShardReaders(readerCtx, &wg, cfg, db, roRepo, logger).Close()
+		keyLookup = newReadOnlyKeyLookup(roRepo, writeQueue, logger)
+
+		sessions = newSessionService(roRepo, cfg, logger)
+		userAuth = auth.NewUserAuthenticator(&userLookupAdapter{repo: roRepo}, logger)
+		querySvc = service.NewQueryService(roRepo, logger, tracebuffer.NewCachedRatioLookup(roRepo, time.Minute))
+		applySpanRollupReads(querySvc, cfg)
+
+		queryCache = newQueryCache(cfg, logger, false)
+		querySvc.SetCache(queryCache)
+		defer queryCache.Close()
+
+		logger.Info("read-only DB attached for dashboard", "path", cfg.DBPath)
 	}
 
 	authorizer := auth.NewAuthorizer(staticKeyHash(cfg), keyLookup, logger)
