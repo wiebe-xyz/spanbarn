@@ -69,8 +69,9 @@ type TraceSummary struct {
 
 // TraceDetail holds a full trace with all its spans.
 //
-// Spans is capped at MaxTraceDetailSpans; when a trace exceeds the cap the
-// response includes only the first MaxTraceDetailSpans (by start_time_us)
+// Spans is capped at MaxTraceDetailSpans and at maxTraceDetailBytes of
+// attributes and events; when a trace exceeds a cap the response includes the
+// first spans that fit (by start_time_us)
 // and sets Truncated=true with TotalSpans set to the real count so the UI
 // can show "showing N of M spans".
 type TraceDetail struct {
@@ -87,6 +88,10 @@ type TraceDetail struct {
 // past this point the UI's flat list becomes the bottleneck, not the API,
 // and the JSON payload grows into the multi-MB range.
 const MaxTraceDetailSpans = 2000
+
+// maxTraceDetailBytes bounds the attributes and events a trace detail loads,
+// so spans with large bodies cannot grow one request without limit.
+const maxTraceDetailBytes = 32 << 20
 
 // DependencySummary holds metrics for a single dependency target.
 type DependencySummary struct {

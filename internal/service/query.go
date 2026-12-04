@@ -23,6 +23,7 @@ type QueryRepository interface {
 	QueryRootSpanGroups(ctx context.Context, f repository.SpanFilter) ([]repository.RootSpanGroup, error)
 	QueryErrorTraceGroups(ctx context.Context, f repository.SpanFilter) ([]repository.ErrorTraceGroup, error)
 	GetTraceByID(traceID string) ([]repository.Span, error)
+	ReadTrace(ctx context.Context, traceID string, projectID int64, maxSpans, maxBytes int) (repository.TraceRead, error)
 	QueryErrorSamples(filter repository.SpanFilter) ([]repository.Span, error)
 	ExcludedOperations(projectID int64) ([]string, error)
 	QueryServiceStatsFromSpans(projectID int64, from, to time.Time, kind string) ([]repository.ServiceStats, error)
