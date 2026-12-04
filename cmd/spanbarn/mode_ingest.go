@@ -13,13 +13,9 @@ import (
 
 	"github.com/wiebe-xyz/spanbarn/internal/api"
 	"github.com/wiebe-xyz/spanbarn/internal/auth"
-	"github.com/wiebe-xyz/spanbarn/internal/cache"
 	"github.com/wiebe-xyz/spanbarn/internal/config"
 	"github.com/wiebe-xyz/spanbarn/internal/forward"
 	"github.com/wiebe-xyz/spanbarn/internal/ingest"
-	"github.com/wiebe-xyz/spanbarn/internal/repository"
-	"github.com/wiebe-xyz/spanbarn/internal/service"
-	"github.com/wiebe-xyz/spanbarn/internal/session"
 	"github.com/wiebe-xyz/spanbarn/internal/spool"
 	"github.com/wiebe-xyz/spanbarn/internal/tracebuffer"
 )
@@ -58,42 +54,17 @@ func runIngestMode(cfg config.Config, logger *slog.Logger) error {
 	// Open the writer's DB read-only so reads can be served when the writer
 	// pod is restarting. Mutation handlers will hit SQLite "readonly database"
 	// errors and return 5xx, which is the same as if the writer were down.
-	var (
-		roRepo    *repository.Repository
-		keyLookup auth.KeyLookup
-	)
-	if cfg.DBPath != "" {
-		db, dbErr := openReadDB(cfg)
-		if dbErr != nil {
-			logger.Warn("read-only DB unavailable, API key validation limited to static key, stored keys answer 503", "error", dbErr)
-			keyLookup = unopenedKeyLookup{cause: dbErr}
-		} else {
-			defer db.Close()
-			roRepo = repository.NewReadOnlyRepository(db.DB)
-			if cfg.QueryTimeoutSeconds > 0 {
-				roRepo.SetQueryTimeout(time.Duration(cfg.QueryTimeoutSeconds) * time.Second)
-			}
-			keyLookup = newReadOnlyKeyLookup(roRepo, nil, logger)
-			logger.Info("read-only DB attached for failover reads", "path", cfg.DBPath)
-		}
+	read, err := openReadSide(cfg, nil, logger)
+	if err != nil {
+		return err
 	}
-	authorizer := auth.NewAuthorizer(staticKeyHash(cfg), keyLookup, logger)
-
-	var (
-		querySvc   *service.QueryService
-		sessions   *session.Service
-		userAuth   *auth.UserAuthenticator
-		queryCache *cache.Cache
-	)
+	defer read.Close()
+	roRepo, querySvc := read.repo, read.query
+	sessions, userAuth, queryCache := read.sessions, read.users, read.cache
 	if roRepo != nil {
-		sessions = newSessionService(roRepo, cfg, logger)
-		userAuth = auth.NewUserAuthenticator(&userLookupAdapter{repo: roRepo}, logger)
-		querySvc = service.NewQueryService(roRepo, logger, tracebuffer.NewCachedRatioLookup(roRepo, time.Minute))
-		applySpanRollupReads(querySvc, cfg)
-		queryCache = newQueryCache(cfg, logger, false)
-		querySvc.SetCache(queryCache)
-		defer queryCache.Close()
+		logger.Info("read-only DB attached for failover reads", "path", cfg.DBPath)
 	}
+	authorizer := auth.NewAuthorizer(staticKeyHash(cfg), read.keys, logger)
 
 	serverCfg := serverConfigFrom(cfg)
 	// Trace buffer: same tail-based sampling the reader applies. Without it this

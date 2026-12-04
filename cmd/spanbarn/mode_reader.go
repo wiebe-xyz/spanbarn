@@ -13,15 +13,11 @@ import (
 
 	"github.com/wiebe-xyz/spanbarn/internal/api"
 	"github.com/wiebe-xyz/spanbarn/internal/auth"
-	"github.com/wiebe-xyz/spanbarn/internal/cache"
 	"github.com/wiebe-xyz/spanbarn/internal/config"
 	"github.com/wiebe-xyz/spanbarn/internal/forward"
 	"github.com/wiebe-xyz/spanbarn/internal/ingest"
 	"github.com/wiebe-xyz/spanbarn/internal/queue"
-	"github.com/wiebe-xyz/spanbarn/internal/repository"
 	"github.com/wiebe-xyz/spanbarn/internal/selfmetrics"
-	"github.com/wiebe-xyz/spanbarn/internal/service"
-	"github.com/wiebe-xyz/spanbarn/internal/session"
 	"github.com/wiebe-xyz/spanbarn/internal/spanledger"
 	"github.com/wiebe-xyz/spanbarn/internal/spool"
 	"github.com/wiebe-xyz/spanbarn/internal/tracebuffer"
@@ -80,39 +76,16 @@ func runReaderMode(cfg config.Config, logger *slog.Logger) error {
 	safeGo("metrics-ingest", &wg, func() { readerMetricsHandler.Run(readerCtx) })
 	safeGo("logs-ingest", &wg, func() { readerLogsHandler.Run(readerCtx) })
 
-	var (
-		roRepo     *repository.Repository
-		keyLookup  auth.KeyLookup
-		querySvc   *service.QueryService
-		sessions   *session.Service
-		userAuth   *auth.UserAuthenticator
-		queryCache *cache.Cache
-	)
-	if cfg.DBPath != "" {
-		db, dbErr := openReadDB(cfg)
-		if dbErr != nil {
-			logger.Warn("read-only DB unavailable, dashboard reads disabled and stored API keys answer 503", "error", dbErr)
-			keyLookup = unopenedKeyLookup{cause: dbErr}
-		} else {
-			defer db.Close()
-			roRepo = repository.NewReadOnlyRepository(db.DB)
-			if cfg.QueryTimeoutSeconds > 0 {
-				roRepo.SetQueryTimeout(time.Duration(cfg.QueryTimeoutSeconds) * time.Second)
-			}
-			defer startShardReaders(readerCtx, &wg, cfg, db, roRepo, logger).Close()
-			keyLookup = newReadOnlyKeyLookup(roRepo, writeQueue, logger)
-
-			sessions = newSessionService(roRepo, cfg, logger)
-			userAuth = auth.NewUserAuthenticator(&userLookupAdapter{repo: roRepo}, logger)
-			querySvc = service.NewQueryService(roRepo, logger, tracebuffer.NewCachedRatioLookup(roRepo, time.Minute))
-			applySpanRollupReads(querySvc, cfg)
-
-			queryCache = newQueryCache(cfg, logger, false)
-			querySvc.SetCache(queryCache)
-			defer queryCache.Close()
-
-			logger.Info("read-only DB attached for dashboard", "path", cfg.DBPath)
-		}
+	read, err := openReadSide(cfg, writeQueue, logger)
+	if err != nil {
+		return err
+	}
+	defer read.Close()
+	roRepo, keyLookup, querySvc := read.repo, read.keys, read.query
+	sessions, userAuth, queryCache := read.sessions, read.users, read.cache
+	if roRepo != nil {
+		defer startShardReaders(readerCtx, &wg, cfg, read.db, roRepo, logger).Close()
+		logger.Info("read-only DB attached for dashboard", "path", cfg.DBPath)
 	}
 
 	authorizer := auth.NewAuthorizer(staticKeyHash(cfg), keyLookup, logger)

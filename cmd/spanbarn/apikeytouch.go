@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"log/slog"
 
 	"github.com/wiebe-xyz/spanbarn/internal/auth"
@@ -77,19 +76,6 @@ func newReadOnlyKeyLookup(roRepo *repository.Repository, writeQueue *queue.Redis
 		toucher:          queue.NewTouchPublisher(writeQueue, queue.DefaultTouchInterval, logger),
 	}
 }
-
-// unopenedKeyLookup stands in on a pod whose read-only database did not open.
-// Every lookup fails without a verdict on the key, so the authorizer answers 503
-// and exporters retry. With no lookup at all, each stored key read as unknown and
-// was refused with 401 (#637). The static key is checked before the lookup and
-// keeps working.
-type unopenedKeyLookup struct{ cause error }
-
-func (u unopenedKeyLookup) GetAPIKeyByHash(string) (auth.APIKeyRecord, error) {
-	return auth.APIKeyRecord{}, fmt.Errorf("database not open: %w", u.cause)
-}
-
-func (unopenedKeyLookup) TouchAPIKey(int64) error { return nil }
 
 // touchSource is the queue side of runTouchConsumer: *queue.RedisQueue.
 type touchSource interface {
