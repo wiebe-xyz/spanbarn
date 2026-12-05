@@ -51,9 +51,8 @@ func TestRedisWorkerStoresTheBatchInFlightAtShutdown(t *testing.T) {
 		rw.SetStagingMode(staging)
 		rw.SetAccumulator(&mockAccumulator{})
 		rw.SetConfig(WorkerConfig{SlowThresholdUs: 1_000_000})
-		rw.SetLedger(tally)
 
-		rw.processBatch(cancelledContext(), shutdownBatch)
+		rw.processBatch(cancelledContext(), shutdownBatch, tally)
 
 		if got := len(repo.getSpans()); got != 1 {
 			t.Errorf("staging=%v: stored %d spans, want 1", staging, got)
@@ -74,9 +73,8 @@ func TestRedisWorkerCountsAStagedBatchItCouldNotStoreAtShutdown(t *testing.T) {
 		logger: slog.New(slog.NewTextHandler(&logs, nil)),
 	}
 	rw.SetStagingMode(true)
-	rw.SetLedger(tally)
 
-	rw.processBatch(cancelledContext(), shutdownBatch)
+	rw.processBatch(cancelledContext(), shutdownBatch, tally)
 
 	if processed, failed := ledgerTotals(t, tally); processed != 0 || failed != 1 {
 		t.Errorf("processed = %d, failed = %d, want 0 and 1", processed, failed)

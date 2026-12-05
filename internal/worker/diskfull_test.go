@@ -26,7 +26,7 @@ func TestDiskFullDoesNotBurnRetries(t *testing.T) {
 
 	rw := &RedisWorker{repo: repo, logger: slog.Default()}
 	rw.SetConfig(WorkerConfig{SlowThresholdUs: 1_000_000})
-	rw.processBatch(context.Background(), diskFullBatch())
+	rw.processBatch(context.Background(), diskFullBatch(), nil)
 
 	if got := repo.getCalls(); got != 1 {
 		t.Errorf("InsertSpans called %d times for a disk-full error, want 1 — "+
@@ -48,7 +48,7 @@ func TestTransientErrorStillRetries(t *testing.T) {
 
 	rw := &RedisWorker{repo: repo, logger: slog.Default()}
 	rw.SetConfig(WorkerConfig{SlowThresholdUs: 1_000_000})
-	rw.processBatch(context.Background(), diskFullBatch())
+	rw.processBatch(context.Background(), diskFullBatch(), nil)
 
 	if got := repo.getCalls(); got != maxRetries {
 		t.Errorf("InsertSpans called %d times for a transient error, want %d", got, maxRetries)
@@ -69,5 +69,5 @@ func TestDiskFullWithoutQueueDoesNotPanic(t *testing.T) {
 			t.Fatalf("processBatch panicked with a nil queue: %v", r)
 		}
 	}()
-	rw.processBatch(context.Background(), diskFullBatch())
+	rw.processBatch(context.Background(), diskFullBatch(), nil)
 }

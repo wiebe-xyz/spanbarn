@@ -148,8 +148,9 @@ func (w *RedisWorker) Run(ctx context.Context) {
 // is deferred so a batch that panics leaves too: replayed on every start, it
 // would stop span ingest for good.
 func (w *RedisWorker) finish(ctx context.Context, batch *queue.SpanBatch) {
-	defer w.ack(ctx, batch)
-	w.processBatch(ctx, batch.Records)
+	counts := w.batchLedger()
+	defer w.ack(ctx, batch, counts)
+	w.processBatch(ctx, batch.Records, counts)
 }
 
 // reclaim returns batches left on the processing list to the queue. Run calls
@@ -164,14 +165,6 @@ func (w *RedisWorker) reclaim(ctx context.Context) {
 	}
 	if err != nil && ctx.Err() == nil {
 		w.logger.Warn("redis worker: reclaim failed, retrying", "error", err)
-	}
-}
-
-// ack removes a finished batch from the processing list. A shutdown does not
-// cancel it, or the next writer would replay a batch this one stored.
-func (w *RedisWorker) ack(ctx context.Context, batch *queue.SpanBatch) {
-	if err := w.queue.Ack(context.WithoutCancel(ctx), batch); err != nil {
-		w.logger.Warn("redis worker: ack failed, the batch will replay", "spans", len(batch.Records), "error", err)
 	}
 }
 
@@ -211,7 +204,7 @@ func (w *RedisWorker) insertWithRetry(ctx context.Context, spans []repository.Sp
 // maxmemory, so the backlog is capped either way — but data that sat in the
 // queue for a minute is infinitely better than data deleted because the disk
 // was briefly full.
-func (w *RedisWorker) requeueAfterDiskFull(ctx context.Context, records []model.SpanRecord, count int, cause error) {
+func (w *RedisWorker) requeueAfterDiskFull(ctx context.Context, records []model.SpanRecord, count int, cause error, counts *spanledger.Tally) {
 	w.logger.Error("redis worker: disk full, returning batch to queue",
 		"count", count, "error", cause)
 
@@ -221,7 +214,7 @@ func (w *RedisWorker) requeueAfterDiskFull(ctx context.Context, records []model.
 		w.metrics.mu.Lock()
 		w.metrics.ErrorCount += int64(count)
 		w.metrics.mu.Unlock()
-		w.ledger.AddSpans(spanledger.Failed, records, 1)
+		counts.AddSpans(spanledger.Failed, records, 1)
 	}
 
 	select {
@@ -230,7 +223,8 @@ func (w *RedisWorker) requeueAfterDiskFull(ctx context.Context, records []model.
 	}
 }
 
-func (w *RedisWorker) processBatch(ctx context.Context, records []model.SpanRecord) {
+// processBatch handles one batch and counts what became of its spans in counts.
+func (w *RedisWorker) processBatch(ctx context.Context, records []model.SpanRecord, counts *spanledger.Tally) {
 	ctx, span := tracer.Start(ctx, "redis_worker.process_batch")
 	defer span.End()
 	span.SetAttributes(attribute.Int("batch.size", len(records)))
@@ -241,7 +235,7 @@ func (w *RedisWorker) processBatch(ctx context.Context, records []model.SpanReco
 	// picks these up per complete trace and does accumulation + classification +
 	// indexed storage off the hot path.
 	if w.stageOnly {
-		w.stageSpans(ctx, spans)
+		w.stageSpans(ctx, spans, counts)
 		return
 	}
 
@@ -262,7 +256,7 @@ func (w *RedisWorker) processBatch(ctx context.Context, records []model.SpanReco
 
 	if len(interesting) == 0 {
 		w.countProcessed(len(spans))
-		w.settleLedger(spans, nil)
+		settleLedger(counts, spans, nil)
 		return
 	}
 
@@ -276,7 +270,7 @@ func (w *RedisWorker) processBatch(ctx context.Context, records []model.SpanReco
 
 	if lastErr != nil && diskFull && w.queue != nil {
 		span.SetAttributes(attribute.Int("requeued_disk_full", len(interesting)))
-		w.requeueAfterDiskFull(ctx, records, len(interesting), lastErr)
+		w.requeueAfterDiskFull(ctx, records, len(interesting), lastErr, counts)
 		return
 	}
 
@@ -289,7 +283,7 @@ func (w *RedisWorker) processBatch(ctx context.Context, records []model.SpanReco
 		w.metrics.mu.Lock()
 		w.metrics.ErrorCount += int64(len(interesting))
 		w.metrics.mu.Unlock()
-		w.settleLedger(spans, interesting)
+		settleLedger(counts, spans, interesting)
 		return
 	}
 
@@ -298,7 +292,7 @@ func (w *RedisWorker) processBatch(ctx context.Context, records []model.SpanReco
 	// spans_processed_total comparable with staging mode, which counts every
 	// span it stages.
 	w.countProcessed(len(spans))
-	w.settleLedger(spans, nil)
+	settleLedger(counts, spans, nil)
 
 	if promptRecs := extractPromptRecords(interesting); len(promptRecs) > 0 {
 		if err := w.repo.InsertPromptRecords(ctx, promptRecs); err != nil {
@@ -310,7 +304,7 @@ func (w *RedisWorker) processBatch(ctx context.Context, records []model.SpanReco
 // stageSpans appends every span to spans_staging with the same bounded retry as
 // the inline path. This is the cheap Redis-draining write; the StagingFlusher
 // does the expensive classification + indexed storage later.
-func (w *RedisWorker) stageSpans(ctx context.Context, spans []repository.Span) {
+func (w *RedisWorker) stageSpans(ctx context.Context, spans []repository.Span, counts *spanledger.Tally) {
 	ctx, span := tracer.Start(ctx, "redis_worker.stage_spans")
 	defer span.End()
 	span.SetAttributes(attribute.Int("batch.size", len(spans)))
@@ -322,11 +316,11 @@ func (w *RedisWorker) stageSpans(ctx context.Context, spans []repository.Span) {
 		w.metrics.mu.Lock()
 		w.metrics.ErrorCount += int64(len(spans))
 		w.metrics.mu.Unlock()
-		w.settleLedger(spans, spans)
+		settleLedger(counts, spans, spans)
 		return
 	}
 	w.countProcessed(len(spans))
-	w.settleLedger(spans, nil)
+	settleLedger(counts, spans, nil)
 }
 
 // stageWithRetry writes the batch with the same quadratic backoff as
