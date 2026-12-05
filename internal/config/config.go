@@ -248,9 +248,9 @@ type Config struct {
 	// SPANBARN_TRUSTED_PROXIES, comma-separated.
 	TrustedProxies  []string
 	SQLiteCacheMB   int // SPANBARN_SQLITE_CACHE_MB — writer connection page cache size in MiB (default 256, matches historical production tuning); shrink for memory-constrained pods
-	SQLiteMmapMB    int // SPANBARN_SQLITE_MMAP_MB — writer connection mmap window in MiB (default 2048)
+	SQLiteMmapMB    int // SPANBARN_SQLITE_MMAP_MB — writer connection mmap window in MiB (default 2048, 0 = no mmap)
 	SQLiteROCacheMB int // SPANBARN_SQLITE_RO_CACHE_MB — read-only connection page cache size in MiB (default 32)
-	SQLiteROMmapMB  int // SPANBARN_SQLITE_RO_MMAP_MB — read-only connection mmap window in MiB (default 1024)
+	SQLiteROMmapMB  int // SPANBARN_SQLITE_RO_MMAP_MB — read-only connection mmap window in MiB (default 1024, 0 = no mmap)
 }
 
 // Load reads configuration from SPANBARN_* environment variables with defaults.
@@ -374,9 +374,9 @@ func Load() Config {
 		// literals here rather than importing internal/repository, which config
 		// otherwise has zero dependencies on.
 		SQLiteCacheMB:   getenvInt("SPANBARN_SQLITE_CACHE_MB", 256),
-		SQLiteMmapMB:    getenvInt("SPANBARN_SQLITE_MMAP_MB", 2048),
+		SQLiteMmapMB:    getenvIntAllowZero("SPANBARN_SQLITE_MMAP_MB", 2048),
 		SQLiteROCacheMB: getenvInt("SPANBARN_SQLITE_RO_CACHE_MB", 32),
-		SQLiteROMmapMB:  getenvInt("SPANBARN_SQLITE_RO_MMAP_MB", 1024),
+		SQLiteROMmapMB:  getenvIntAllowZero("SPANBARN_SQLITE_RO_MMAP_MB", 1024),
 	}
 
 	if raw := os.Getenv("SPANBARN_TRUSTED_PROXIES"); raw != "" {

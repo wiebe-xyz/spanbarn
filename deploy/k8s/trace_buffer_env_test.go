@@ -22,6 +22,7 @@ type podEnv struct {
 					} `yaml:"envFrom"`
 					Env []struct {
 						Name      string `yaml:"name"`
+						Value     string `yaml:"value"`
 						ValueFrom struct {
 							ConfigMapKeyRef struct {
 								Name string `yaml:"name"`
