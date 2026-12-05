@@ -4,9 +4,11 @@
 //
 // In-process counters read 0 through two reader rollouts that lost 42 calls of
 // one producer: a counter dies with its pod, and nothing compared what was
-// accepted with what was stored. The ledger reports deltas every 30 s and once
-// at the end of shutdown, so a pod that goes away leaves its accepted spans
-// behind with no exit against them.
+// accepted with what was stored. A reader reports deltas every 30 s and once at
+// the end of shutdown, so a pod that goes away leaves its accepted spans behind
+// with no exit against them. The writer's counts leave with the ack of the batch
+// they count: one that waited for a report died with a killed writer and read as
+// loss of spans that were stored (#646).
 package spanledger
 
 import (
@@ -19,8 +21,8 @@ import (
 	"github.com/wiebe-xyz/spanbarn/internal/model"
 )
 
-// ReportInterval is how often a running process reports its counts. A process
-// that is killed loses at most this much of them.
+// ReportInterval is how often a running process reports its tally. A process
+// that is killed loses at most this much of it.
 const ReportInterval = 30 * time.Second
 
 // Column names one count of a ledger row.

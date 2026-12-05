@@ -44,7 +44,8 @@ type spanLedgerStore interface {
 	AddSpanLedgerRows(rows []model.SpanLedgerRow) error
 }
 
-// runSpanLedgerConsumer stores the ledger rows reader pods publish. A batch it
+// runSpanLedgerConsumer stores the ledger rows on the queue: the readers' reports
+// and the counts the writer sends with each span batch ack (#646). A batch it
 // cannot store stays on the processing list for the reclaim, because a missing
 // exit count reads as loss. The store is one transaction, so a failed one leaves
 // nothing to count twice. A writer killed after the commit does replay the batch:

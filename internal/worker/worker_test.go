@@ -366,7 +366,7 @@ func TestRedisWorkerBoringBypass(t *testing.T) {
 	rw.SetAccumulator(acc)
 	rw.SetConfig(WorkerConfig{SlowThresholdUs: 1_000_000})
 
-	rw.processBatch(context.Background(), records)
+	rw.processBatch(context.Background(), records, nil)
 
 	// All 4 spans fed to accumulator.
 	if acc.count() != 4 {

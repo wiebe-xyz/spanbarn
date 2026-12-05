@@ -7,8 +7,8 @@ import (
 )
 
 const (
-	// SpanLedgerQueueKey carries the span ledger counts of pods that cannot
-	// write to the writer, which stores them.
+	// SpanLedgerQueueKey carries the span ledger counts that the writer's consumer
+	// stores: the reader pods' reports and the counts of each acked span batch.
 	SpanLedgerQueueKey       = "spanbarn:span-ledger-queue"
 	spanLedgerQueueBatchSize = 500
 )
