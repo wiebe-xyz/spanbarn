@@ -3,6 +3,7 @@ package engine
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"path/filepath"
@@ -56,5 +57,74 @@ func TestCheckpointTimesCoverEveryPhase(t *testing.T) {
 	}
 	if times.attempts != 1 || times.backfill < time.Millisecond || times.truncate <= 0 || times.vacuum <= 0 {
 		t.Fatalf("times = %+v", times)
+	}
+}
+
+// TestVacuumLetsAWriteRunBetweenSteps checks that the vacuum after a
+// checkpoint gives up the single writer connection after every step, that a
+// run stops at vacuumPages, and that the next run takes the rest.
+func TestVacuumLetsAWriteRunBetweenSteps(t *testing.T) {
+	ctx := context.Background()
+	db, err := NewDB(filepath.Join(t.TempDir(), "vac.db"))
+	if err != nil {
+		t.Fatalf("NewDB: %v", err)
+	}
+	t.Cleanup(func() { db.Close() })
+	if err := enableIncrementalVacuum(ctx, db.DB); err != nil {
+		t.Fatalf("auto_vacuum: %v", err)
+	}
+	// One row fills about one page, so dropping the table frees more pages
+	// than one run takes.
+	for _, q := range []string{
+		"CREATE TABLE t (x)",
+		"CREATE TABLE junk (b BLOB)",
+		fmt.Sprintf(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < %d)
+			INSERT INTO junk SELECT zeroblob(4000) FROM n`, vacuumPages+2*vacuumStep),
+		"DROP TABLE junk",
+	} {
+		if _, err := db.ExecContext(ctx, q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	freelist := func() (n int) {
+		t.Helper()
+		if err := db.QueryRowContext(ctx, "PRAGMA main.freelist_count").Scan(&n); err != nil {
+			t.Fatalf("freelist_count: %v", err)
+		}
+		return n
+	}
+	free := freelist()
+	if free <= vacuumPages {
+		t.Fatalf("freelist = %d, want more than %d", free, vacuumPages)
+	}
+
+	var after []int
+	db.vacuumInSteps(ctx, func() {
+		// The handle has one connection: this write gets it only if the
+		// vacuum gave it back.
+		wctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		if _, err := db.ExecContext(wctx, "INSERT INTO t VALUES (1)"); err != nil {
+			t.Fatalf("write between steps: %v", err)
+		}
+		after = append(after, freelist())
+	})
+	if len(after) != vacuumPages/vacuumStep {
+		t.Fatalf("steps = %d, want %d", len(after), vacuumPages/vacuumStep)
+	}
+	prev := free
+	for _, n := range after {
+		if got := prev - n; got <= 0 || got > vacuumStep {
+			t.Fatalf("a step took %d pages, want 1 to %d (freelist after each: %v)", got, vacuumStep, after)
+		}
+		prev = n
+	}
+	if left := freelist(); left == 0 || left > free-vacuumPages+vacuumStep/10 {
+		t.Fatalf("freelist after one run = %d, started at %d", left, free)
+	}
+
+	db.vacuumInSteps(ctx, func() {})
+	if left := freelist(); left != 0 {
+		t.Fatalf("freelist after the second run = %d, want 0", left)
 	}
 }

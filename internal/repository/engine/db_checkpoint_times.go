@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"path/filepath"
 	"time"
@@ -48,10 +49,37 @@ func (t checkpointTimes) log(log *slog.Logger, file string, walFrames int) {
 	)
 }
 
-// vacuumFreed reclaims up to 5000 freed pages (~20 MiB). It is a no-op when
+// vacuumPages is how many freed pages (~20 MiB) one checkpoint reclaims at
+// most, and vacuumStep how many of them one statement takes (~2 MiB). A
+// statement holds the writer connection until it ends, and a waiting write runs
+// between two of them. As a single statement the vacuum held the connection
+// 12.6 s on production while a one-row update waited (#422).
+const (
+	vacuumPages = 5000
+	vacuumStep  = 500
+)
+
+// vacuumFreed reclaims freed pages after a checkpoint. It is a no-op when
 // auto_vacuum != INCREMENTAL (i.e. before migration 018 has run).
 func (d *DB) vacuumFreed(ctx context.Context, times *checkpointTimes) {
 	start := time.Now()
-	_, _ = d.ExecContext(ctx, "PRAGMA main.incremental_vacuum(5000)")
+	d.vacuumInSteps(ctx, func() {})
 	times.vacuum += time.Since(start)
+}
+
+// vacuumInSteps reclaims up to vacuumPages freed pages, vacuumStep at a time,
+// and calls between after each step, with the connection released. It stops
+// when the freelist is empty or a statement fails; the next checkpoint goes on.
+func (d *DB) vacuumInSteps(ctx context.Context, between func()) {
+	step := fmt.Sprintf("PRAGMA main.incremental_vacuum(%d)", vacuumStep)
+	for taken := 0; taken < vacuumPages; taken += vacuumStep {
+		var free int
+		if err := d.QueryRowContext(ctx, "PRAGMA main.freelist_count").Scan(&free); err != nil || free == 0 {
+			return
+		}
+		if _, err := d.ExecContext(ctx, step); err != nil {
+			return
+		}
+		between()
+	}
 }
