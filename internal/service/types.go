@@ -88,6 +88,10 @@ type TraceDetail struct {
 // and the JSON payload grows into the multi-MB range.
 const MaxTraceDetailSpans = 2000
 
+// maxPromptDetailBytes bounds the prompt and response text of one prompt
+// detail response, which lists up to 500 calls (#641).
+const maxPromptDetailBytes = 32 << 20
+
 // DependencySummary holds metrics for a single dependency target.
 type DependencySummary struct {
 	Target     string  `json:"target"`
