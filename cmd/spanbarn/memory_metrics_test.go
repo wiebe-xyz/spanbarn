@@ -27,6 +27,32 @@ func TestReadCgroupMemoryPicksTheNamedField(t *testing.T) {
 	}
 }
 
+func TestUnreclaimableMemoryFieldsAreExported(t *testing.T) {
+	dir := t.TempDir()
+	stat := "shmem 1\nfile_dirty 2\nfile_writeback 3\nunevictable 4\nkernel 5\nslab_unreclaimable 6\n"
+	if err := os.WriteFile(filepath.Join(dir, "memory.stat"), []byte(stat), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]float64{}
+	for _, f := range cgroupMemoryFields {
+		if v, ok := readCgroupMemory(dir, f.field); ok {
+			got[f.name] = v
+		}
+	}
+	for name, want := range map[string]float64{
+		"spanbarn.mem.cgroup_shmem_bytes":              1,
+		"spanbarn.mem.cgroup_file_dirty_bytes":         2,
+		"spanbarn.mem.cgroup_file_writeback_bytes":     3,
+		"spanbarn.mem.cgroup_unevictable_bytes":        4,
+		"spanbarn.mem.cgroup_kernel_bytes":             5,
+		"spanbarn.mem.cgroup_slab_unreclaimable_bytes": 6,
+	} {
+		if got[name] != want {
+			t.Errorf("%s = %v, want %v", name, got[name], want)
+		}
+	}
+}
+
 func TestReadCgroupFile(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "memory.current")
 	if err := os.WriteFile(p, []byte("2168926208\n"), 0o600); err != nil {
