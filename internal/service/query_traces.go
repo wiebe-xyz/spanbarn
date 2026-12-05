@@ -206,10 +206,11 @@ func (s *QueryService) GetTrace(ctx context.Context, traceID string, projectID i
 	span.SetAttributes(attribute.String("trace_id", traceID))
 	defer span.End()
 
-	spans, err := s.repo.GetTraceByID(traceID)
+	read, err := s.repo.ReadTrace(ctx, traceID, projectID, MaxTraceDetailSpans, maxTraceDetailBytes)
 	if err != nil {
 		return nil, err
 	}
+	spans := read.Spans
 
 	errorSpans, err := s.repo.QueryErrorSamples(repository.SpanFilter{
 		TraceID: traceID,
@@ -229,6 +230,9 @@ func (s *QueryService) GetTrace(ctx context.Context, traceID string, projectID i
 	root := traceRootSpan(spans)
 	totalSpans := len(spans)
 	spans, truncated := truncateTraceSpans(spans, root)
+	if read.Cut {
+		truncated, totalSpans = true, max(totalSpans, read.Total)
+	}
 
 	return &TraceDetail{
 		TraceID:    traceID,
