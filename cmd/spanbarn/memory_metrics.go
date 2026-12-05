@@ -24,11 +24,20 @@ var goMemoryMetrics = []struct{ metric, name string }{
 // cgroupMemoryFields are the memory.stat lines exported next to the Go classes.
 // The kernel's anon figure minus the Go total is what the process holds outside
 // the Go runtime (SQLite page caches allocated through libc), and file is the
-// page cache the container is charged for.
+// page cache the container is charged for. The rest is memory the kernel cannot
+// simply drop when the container reaches its limit (shared memory, dirty pages
+// and pages under writeback, locked pages, its own allocations), which the file
+// figure alone does not separate after an OOM kill (#641).
 var cgroupMemoryFields = []struct{ field, name string }{
 	{"anon", "spanbarn.mem.cgroup_anon_bytes"},
 	{"file", "spanbarn.mem.cgroup_file_bytes"},
 	{"file_mapped", "spanbarn.mem.cgroup_file_mapped_bytes"},
+	{"shmem", "spanbarn.mem.cgroup_shmem_bytes"},
+	{"file_dirty", "spanbarn.mem.cgroup_file_dirty_bytes"},
+	{"file_writeback", "spanbarn.mem.cgroup_file_writeback_bytes"},
+	{"unevictable", "spanbarn.mem.cgroup_unevictable_bytes"},
+	{"kernel", "spanbarn.mem.cgroup_kernel_bytes"},
+	{"slab_unreclaimable", "spanbarn.mem.cgroup_slab_unreclaimable_bytes"},
 }
 
 // registerMemoryGauges exports where the pod's memory sits: the Go runtime's

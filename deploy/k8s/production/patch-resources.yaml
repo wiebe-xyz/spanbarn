@@ -24,8 +24,14 @@ spec:
           # total of 120 MiB: ~1.15 GiB is SQLite page cache outside the Go
           # heap (main and spans handles 256 MiB each plus 32 MiB per attached
           # file and shard handle). The main and spans caches go to 128 MiB and
-          # the attached/shard caches to 16 MiB (staging runs 64 and 16); mmap
-          # windows are file-backed and unchanged. The request drops to 2Gi.
+          # the attached/shard caches to 16 MiB (staging runs 64 and 16). The
+          # request drops to 2Gi.
+          # 2026-12-04 (#641): the writer was OOM killed at its 5Gi limit with
+          # anon 439 MB and file-rss 2.37 GB, the rest of the cgroup being page
+          # cache. The mapped part came from the mmap windows (2048 MiB on the
+          # writer handles, 1024 MiB on every attached file). Mmap is off, so
+          # the database is read through the page cache without being mapped.
+          # The limit stays 5Gi.
           env:
             - name: GOMAXPROCS
               value: "4"
@@ -33,6 +39,10 @@ spec:
               value: "128"
             - name: SPANBARN_SQLITE_RO_CACHE_MB
               value: "16"
+            - name: SPANBARN_SQLITE_MMAP_MB
+              value: "0"
+            - name: SPANBARN_SQLITE_RO_MMAP_MB
+              value: "0"
           # The writer ran at its 2Gi limit (memory.events max in the hundreds,
           # ~470 GiB of file refaults over 37h): anon memory (Go heap up to
           # GOMEMLIMIT 1GiB plus the 256 MiB SQLite page cache and the
