@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactElement, type ReactNode } from 'react'
 import { api } from '../api/client'
 import { trackConversionOnce } from '../funnelbarn'
+import { markHandled } from '../handledErrors'
 
 type Check = 'pending' | 'ok' | 'signed-out'
 
@@ -24,6 +25,9 @@ export function AuthGate({ children }: { children: ReactNode }): ReactElement | 
         setCheck('ok')
       })
       .catch((err: unknown) => {
+        // The page copes with a failed check, so a second rejection carrying
+        // this error is not reported as a client error.
+        markHandled(err)
         if (cancelled) return
         setCheck((err as { status?: number })?.status === 401 ? 'signed-out' : 'ok')
       })
