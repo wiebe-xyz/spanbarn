@@ -248,6 +248,9 @@ type PromptFilter struct {
 	To           time.Time
 	Limit        int
 	Offset       int
+	// MaxBodyBytes bounds the prompt, response and template text a record read
+	// holds; records past it keep everything but that text. 0 means no bound.
+	MaxBodyBytes int
 }
 
 type TraceExclusion struct {

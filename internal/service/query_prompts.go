@@ -53,6 +53,7 @@ func (s *QueryService) GetPromptDetail(ctx context.Context, projectID int64, fro
 		From:         from,
 		To:           to,
 		Limit:        500,
+		MaxBodyBytes: maxPromptDetailBytes,
 	})
 }
 

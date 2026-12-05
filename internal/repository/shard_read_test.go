@@ -307,3 +307,23 @@ func TestShardIDsStartAtPeriodBase(t *testing.T) {
 		t.Fatalf("id %d does not fit a JSON number", id)
 	}
 }
+
+func TestShardReadsPromptsKeepBodyBudgetAcrossSegments(t *testing.T) {
+	_, _, repo, _, _ := shardedReadFixture(t)
+
+	recs, err := repo.QueryPromptRecords(PromptFilter{ProjectID: 1, Limit: 10, MaxBodyBytes: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recs) != 3 {
+		t.Fatalf("%d records, want all 3", len(recs))
+	}
+	for _, r := range recs[1:] {
+		if r.PromptBody == "" {
+			continue
+		}
+		if r.PromptBody != OmittedPromptBody {
+			t.Errorf("%s kept its prompt past the budget", r.Name)
+		}
+	}
+}

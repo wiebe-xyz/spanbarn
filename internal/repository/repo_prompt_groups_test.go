@@ -110,6 +110,30 @@ func TestQueryPromptRecordsFiltersByNameBeforeTheLimit(t *testing.T) {
 	}
 }
 
+func TestQueryPromptRecordsOmitsTextPastTheBudget(t *testing.T) {
+	repo := setupTestDB(t)
+	var in []PromptRecord
+	for _, s := range []string{"a", "b", "c"} {
+		rec := promptRec(1, s, "summarize", "gpt-4", 100, "ok", 0)
+		rec.PromptBody = "some prompt text"
+		in = append(in, rec)
+	}
+	if err := repo.InsertPromptRecords(in); err != nil {
+		t.Fatal(err)
+	}
+
+	recs, err := repo.QueryPromptRecords(PromptFilter{ProjectID: 1, Limit: 10, MaxBodyBytes: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recs) != 3 {
+		t.Fatalf("%d records, want all 3", len(recs))
+	}
+	if recs[0].PromptBody != "some prompt text" || recs[1].PromptBody != OmittedPromptBody || recs[2].PromptBody != OmittedPromptBody {
+		t.Errorf("bodies = %q %q %q", recs[0].PromptBody, recs[1].PromptBody, recs[2].PromptBody)
+	}
+}
+
 // Groups stay per project, so the service can scale each by its own ratio.
 func TestQueryPromptGroupsKeepsProjectsApart(t *testing.T) {
 	repo := setupTestDB(t)
