@@ -90,3 +90,32 @@ func TestAttachOpenWALShardSeesLiveWrites(t *testing.T) {
 		t.Fatalf("rows = %d, want 2 (the WAL write must be visible)", n)
 	}
 }
+
+func TestMmapSizeReachesTheHandleAndItsAttachments(t *testing.T) {
+	dir := t.TempDir()
+	mainPath := filepath.Join(dir, "spanbarn.db")
+	makeWALFile(t, mainPath)
+	shard := filepath.Join(dir, "logs-20261204.db")
+	makeWALFile(t, shard)
+
+	for _, mmapMB := range []int{0, 1} {
+		db, err := Open(mainPath, OpenOptions{ReadOnly: true, MmapMB: mmapMB, Attach: []Attachment{
+			{Schema: "shard_0", Path: shard, MmapMB: mmapMB},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, schema := range []string{"main", "shard_0"} {
+			var got int64
+			if err := db.QueryRow("PRAGMA " + schema + ".mmap_size").Scan(&got); err != nil {
+				t.Fatalf("%s: %v", schema, err)
+			}
+			if want := int64(mmapMB) << 20; got != want {
+				t.Errorf("%s mmap_size = %d with MmapMB %d, want %d", schema, got, mmapMB, want)
+			}
+		}
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

@@ -191,7 +191,8 @@ func openWriteRepo(cfg config.Config, logger *slog.Logger) (*engine.Storage, *re
 	if err != nil {
 		return nil, nil, fmt.Errorf("open database: %w", err)
 	}
-	logger.Info("storage", "path", cfg.DBPath, "spans_file", store.Split())
+	logger.Info("storage", "path", cfg.DBPath, "spans_file", store.Split(),
+		"mmap_mb", cfg.SQLiteMmapMB, "attach_mmap_mb", cfg.SQLiteROMmapMB)
 	repo := repository.ForStorage(store)
 	applyQueryTimeout(repo, cfg)
 	return store, repo, nil

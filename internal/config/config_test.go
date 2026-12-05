@@ -155,3 +155,16 @@ func TestOIDCAllowedOrganizations(t *testing.T) {
 		})
 	}
 }
+
+// 0 turns mmap off. Read as "unset", it would silently keep a window of
+// gigabytes, which filled the production writer to its memory limit (#641).
+func TestMmapSizesAcceptZero(t *testing.T) {
+	if c := Load(); c.SQLiteMmapMB != 2048 || c.SQLiteROMmapMB != 1024 {
+		t.Fatalf("defaults = %d, %d, want 2048, 1024", c.SQLiteMmapMB, c.SQLiteROMmapMB)
+	}
+	t.Setenv("SPANBARN_SQLITE_MMAP_MB", "0")
+	t.Setenv("SPANBARN_SQLITE_RO_MMAP_MB", "0")
+	if c := Load(); c.SQLiteMmapMB != 0 || c.SQLiteROMmapMB != 0 {
+		t.Fatalf("mmap sizes = %d, %d, want 0, 0", c.SQLiteMmapMB, c.SQLiteROMmapMB)
+	}
+}
