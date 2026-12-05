@@ -89,6 +89,10 @@ type TraceDetail struct {
 // and the JSON payload grows into the multi-MB range.
 const MaxTraceDetailSpans = 2000
 
+// maxPromptDetailBytes bounds the prompt and response text of one prompt
+// detail response, which lists up to 500 calls (#641).
+const maxPromptDetailBytes = 32 << 20
+
 // maxTraceDetailBytes bounds the attributes and events a trace detail loads,
 // so spans with large bodies cannot grow one request without limit.
 const maxTraceDetailBytes = 32 << 20

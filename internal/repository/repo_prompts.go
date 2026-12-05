@@ -87,13 +87,13 @@ func (r *Repository) QueryPromptRecords(f PromptFilter) ([]PromptRecord, error) 
 		limit = 100
 	}
 	if p := r.shardReaders.Pool(engine.FamilyPrompts); p != nil {
-		return r.promptRecordsBySegment(p, query, args, limit, f.Offset)
+		return r.promptRecordsBySegment(p, query, args, limit, f.Offset, f.MaxBodyBytes)
 	}
 	q := query("prompt_records") + fmt.Sprintf(" LIMIT %d", limit)
 	if f.Offset > 0 {
 		q += fmt.Sprintf(" OFFSET %d", f.Offset)
 	}
-	return r.scanPromptRecords(r.db, q, args...)
+	return r.scanPromptRecords(r.db, f.MaxBodyBytes, q, args...)
 }
 
 // where builds the WHERE conditions shared by the prompt list and the prompt
@@ -123,17 +123,20 @@ func (f PromptFilter) where() ([]string, []any) {
 // row of every shard, bodies included. Instead each shard, and main, returns
 // its own newest offset+limit rows along its ingested_at index, and the
 // segments are merged here.
-func (r *Repository) promptRecordsBySegment(p *engine.FamilyPool, query func(table string) string, args []any, limit, offset int) ([]PromptRecord, error) {
+func (r *Repository) promptRecordsBySegment(p *engine.FamilyPool, query func(table string) string, args []any, limit, offset, maxBodyBytes int) ([]PromptRecord, error) {
 	need := limit + offset
 	var all []PromptRecord
 	for _, schema := range p.Segments {
-		recs, err := r.scanPromptRecords(p.DB.DB, query(schema+".prompt_records")+fmt.Sprintf(" LIMIT %d", need), args...)
+		recs, err := r.scanPromptRecords(p.DB.DB, maxBodyBytes, query(schema+".prompt_records")+fmt.Sprintf(" LIMIT %d", need), args...)
 		if err != nil {
 			return nil, err
 		}
+		// Merged after every segment, so the bodies held never grow with the
+		// number of segments.
 		all = append(all, recs...)
+		sort.SliceStable(all, func(i, j int) bool { return all[i].IngestedAt.After(all[j].IngestedAt) })
+		omitBodiesPast(all, maxBodyBytes)
 	}
-	sort.SliceStable(all, func(i, j int) bool { return all[i].IngestedAt.After(all[j].IngestedAt) })
 	if offset >= len(all) {
 		return nil, nil
 	}
@@ -151,7 +154,7 @@ const promptRecordColumns = `SELECT id, project_id, trace_id, span_id, COALESCE(
 		feature_flag_key, feature_flag_variant, start_time_us, ingested_at`
 
 func (r *Repository) GetPromptRecordsByTraceID(traceID string) ([]PromptRecord, error) {
-	return r.scanPromptRecords(r.reader(engine.FamilyPrompts),
+	return r.scanPromptRecords(r.reader(engine.FamilyPrompts), 0,
 		promptRecordColumns+` FROM prompt_records WHERE trace_id = ? ORDER BY start_time_us`,
 		traceID,
 	)
@@ -167,13 +170,14 @@ func (r *Repository) DeletePromptRecordsOlderThanLimited(ctx context.Context, cu
 	return r.deleteOlderThanPerProjectLimited(ctx, "prompt_records", "ingested_at", cutoff, max)
 }
 
-func (r *Repository) scanPromptRecords(db *sql.DB, query string, args ...any) ([]PromptRecord, error) {
+func (r *Repository) scanPromptRecords(db *sql.DB, maxBodyBytes int, query string, args ...any) ([]PromptRecord, error) {
 	rows, err := db.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var out []PromptRecord
+	budget := bodyBudget{max: maxBodyBytes}
 	for rows.Next() {
 		var rec PromptRecord
 		if err := rows.Scan(
@@ -190,6 +194,7 @@ func (r *Repository) scanPromptRecords(db *sql.DB, query string, args ...any) ([
 		); err != nil {
 			return nil, err
 		}
+		budget.apply(&rec)
 		out = append(out, rec)
 	}
 	return out, rows.Err()
