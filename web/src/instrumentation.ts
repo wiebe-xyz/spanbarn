@@ -1,3 +1,4 @@
+import { wasHandled } from './handledErrors'
 import { installStaleChunkHandler } from './staleChunk'
 import { createTelemetryGate, spanStatusFor, TELEMETRY_PATH } from './telemetryGate'
 
@@ -168,7 +169,7 @@ function isInstrumentationUrl(url: string): boolean {
   return url.includes(TELEMETRY_ENDPOINT) || url.includes(CLIENT_ERRORS_ENDPOINT)
 }
 
-function installErrorHandlers() {
+export function installErrorHandlers() {
   installStaleChunkHandler(reportError)
   window.addEventListener('error', (event) => {
     if (event.error instanceof Error) {
@@ -177,6 +178,7 @@ function installErrorHandlers() {
   })
 
   window.addEventListener('unhandledrejection', (event) => {
+    if (wasHandled(event.reason)) return
     const error = event.reason instanceof Error
       ? event.reason
       : new Error(String(event.reason))
