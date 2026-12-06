@@ -2,7 +2,6 @@ package ingest
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"time"
 
@@ -92,53 +91,27 @@ func (h *MetricsHandler) Run(ctx context.Context) {
 	ticker := time.NewTicker(metricsFlushInterval)
 	defer ticker.Stop()
 
-	var pending []model.MetricRecord
-	retained := false
-	failures := flushFailures{logger: h.logger, msg: "metrics insert failed"}
-	defer func() { failures.report(time.Now(), true) }()
-
-	flush := func() {
-		failures.report(time.Now(), false)
-		if len(pending) == 0 {
-			return
-		}
-		if err := h.repo.InsertMetrics(context.Background(), pending); err != nil {
-			retained = true
-			if over := len(pending) - metricsPendingMax; over > 0 {
-				failures.add(over, err, time.Now())
-				pending = append(pending[:0], pending[over:]...)
-			}
-			return
-		}
-		if retained {
-			h.logger.Warn("metrics insert recovered after a failed flush", "count", len(pending))
-			retained = false
-		}
-		pending = pending[:0]
-	}
+	batch := newRetainedBatch("metrics", metricsPendingMax, h.logger, h.repo.InsertMetrics)
 
 	for {
 		select {
 		case recs := <-h.ch:
 			h.feed(recs)
-			pending = append(pending, recs...)
-			if len(pending) >= metricsFlushSize {
-				flush()
+			batch.add(recs)
+			if batch.size() >= metricsFlushSize {
+				batch.flush()
 			}
 		case <-ticker.C:
-			flush()
+			batch.flush()
 		case <-ctx.Done():
 			// Drain buffered batches before returning.
 			for {
 				select {
 				case recs := <-h.ch:
 					h.feed(recs)
-					pending = append(pending, recs...)
+					batch.add(recs)
 				default:
-					flush()
-					if len(pending) > 0 {
-						failures.add(len(pending), errors.New("flush failed at shutdown"), time.Now())
-					}
+					batch.finish()
 					return
 				}
 			}
