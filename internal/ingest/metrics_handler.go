@@ -2,6 +2,7 @@ package ingest
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -12,6 +13,11 @@ const (
 	metricsChannelSize   = 256
 	metricsFlushSize     = 500
 	metricsFlushInterval = 100 * time.Millisecond
+	// metricsPendingMax bounds the records a failed flush keeps for the next
+	// one. A queue that times out for a second or two holds back at most this
+	// many records; a longer outage drops the oldest beyond it, and that drop is
+	// the ERROR line.
+	metricsPendingMax = 10000
 )
 
 // MetricsRepository is the write-side subset of repository.Repository needed
@@ -28,7 +34,10 @@ type MetricRollupSink interface {
 
 // MetricsHandler buffers incoming OTLP metric data points and writes them to
 // SQLite in batches. It does not use the spool — losing a flush on crash is
-// acceptable for metrics.
+// acceptable for metrics. A flush that fails keeps its records for the next
+// flush, up to metricsPendingMax, so a queue restart loses nothing (#422 round,
+// SPA-82). A timed-out push may have landed, so a retry can store a raw point
+// twice; the rollups are fed on arrival and do not see the retry.
 type MetricsHandler struct {
 	ch     chan []model.MetricRecord
 	repo   MetricsRepository
@@ -84,6 +93,7 @@ func (h *MetricsHandler) Run(ctx context.Context) {
 	defer ticker.Stop()
 
 	var pending []model.MetricRecord
+	retained := false
 	failures := flushFailures{logger: h.logger, msg: "metrics insert failed"}
 	defer func() { failures.report(time.Now(), true) }()
 
@@ -93,7 +103,16 @@ func (h *MetricsHandler) Run(ctx context.Context) {
 			return
 		}
 		if err := h.repo.InsertMetrics(context.Background(), pending); err != nil {
-			failures.add(len(pending), err, time.Now())
+			retained = true
+			if over := len(pending) - metricsPendingMax; over > 0 {
+				failures.add(over, err, time.Now())
+				pending = append(pending[:0], pending[over:]...)
+			}
+			return
+		}
+		if retained {
+			h.logger.Warn("metrics insert recovered after a failed flush", "count", len(pending))
+			retained = false
 		}
 		pending = pending[:0]
 	}
@@ -117,6 +136,9 @@ func (h *MetricsHandler) Run(ctx context.Context) {
 					pending = append(pending, recs...)
 				default:
 					flush()
+					if len(pending) > 0 {
+						failures.add(len(pending), errors.New("flush failed at shutdown"), time.Now())
+					}
 					return
 				}
 			}

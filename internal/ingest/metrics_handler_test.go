@@ -2,6 +2,7 @@ package ingest
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"sync"
 	"testing"
@@ -139,5 +140,46 @@ func TestMetricsHandlerFlushOnSizeThreshold(t *testing.T) {
 
 	if got := repo.totalInserted(); got != metricsFlushSize+1 {
 		t.Errorf("want %d records, got %d", metricsFlushSize+1, got)
+	}
+}
+
+// flakyMetricsRepo fails its first failures inserts and stores the rest.
+type flakyMetricsRepo struct {
+	mockMetricsRepo
+	failures int
+}
+
+func (f *flakyMetricsRepo) InsertMetrics(ctx context.Context, recs []model.MetricRecord) error {
+	f.mu.Lock()
+	if f.failures > 0 {
+		f.failures--
+		f.mu.Unlock()
+		return errors.New("queue: lpush metrics: dial tcp: lookup spanbarn-redis-queue: i/o timeout")
+	}
+	f.mu.Unlock()
+	return f.mockMetricsRepo.InsertMetrics(ctx, recs)
+}
+
+// A flush that fails keeps its records for the next flush (SPA-82): the queue
+// Redis restarting at 04:08 CET on 2026-12-06 lost 90 metric records.
+func TestMetricsHandlerKeepsRecordsOfAFailedFlush(t *testing.T) {
+	repo := &flakyMetricsRepo{failures: 2}
+	h := NewMetricsHandler(repo, slog.Default())
+
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() { defer wg.Done(); h.Run(ctx) }()
+
+	h.Enqueue(makeTestMetricBatch(7))
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && repo.totalInserted() < 7 {
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	wg.Wait()
+
+	if got := repo.totalInserted(); got != 7 {
+		t.Errorf("want 7 records stored after two failed flushes, got %d", got)
 	}
 }
