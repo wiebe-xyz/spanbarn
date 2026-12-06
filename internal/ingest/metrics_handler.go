@@ -12,6 +12,11 @@ const (
 	metricsChannelSize   = 256
 	metricsFlushSize     = 500
 	metricsFlushInterval = 100 * time.Millisecond
+	// metricsPendingMax bounds the records a failed flush keeps for the next
+	// one. A queue that times out for a second or two holds back at most this
+	// many records; a longer outage drops the oldest beyond it, and that drop is
+	// the ERROR line.
+	metricsPendingMax = 10000
 )
 
 // MetricsRepository is the write-side subset of repository.Repository needed
@@ -28,7 +33,10 @@ type MetricRollupSink interface {
 
 // MetricsHandler buffers incoming OTLP metric data points and writes them to
 // SQLite in batches. It does not use the spool — losing a flush on crash is
-// acceptable for metrics.
+// acceptable for metrics. A flush that fails keeps its records for the next
+// flush, up to metricsPendingMax, so a queue restart loses nothing (#422 round,
+// SPA-82). A timed-out push may have landed, so a retry can store a raw point
+// twice; the rollups are fed on arrival and do not see the retry.
 type MetricsHandler struct {
 	ch     chan []model.MetricRecord
 	repo   MetricsRepository
@@ -83,40 +91,27 @@ func (h *MetricsHandler) Run(ctx context.Context) {
 	ticker := time.NewTicker(metricsFlushInterval)
 	defer ticker.Stop()
 
-	var pending []model.MetricRecord
-	failures := flushFailures{logger: h.logger, msg: "metrics insert failed"}
-	defer func() { failures.report(time.Now(), true) }()
-
-	flush := func() {
-		failures.report(time.Now(), false)
-		if len(pending) == 0 {
-			return
-		}
-		if err := h.repo.InsertMetrics(context.Background(), pending); err != nil {
-			failures.add(len(pending), err, time.Now())
-		}
-		pending = pending[:0]
-	}
+	batch := newRetainedBatch("metrics", metricsPendingMax, h.logger, h.repo.InsertMetrics)
 
 	for {
 		select {
 		case recs := <-h.ch:
 			h.feed(recs)
-			pending = append(pending, recs...)
-			if len(pending) >= metricsFlushSize {
-				flush()
+			batch.add(recs)
+			if batch.size() >= metricsFlushSize {
+				batch.flush()
 			}
 		case <-ticker.C:
-			flush()
+			batch.flush()
 		case <-ctx.Done():
 			// Drain buffered batches before returning.
 			for {
 				select {
 				case recs := <-h.ch:
 					h.feed(recs)
-					pending = append(pending, recs...)
+					batch.add(recs)
 				default:
-					flush()
+					batch.finish()
 					return
 				}
 			}

@@ -101,11 +101,14 @@ func TestMetricsHandlerCapsTheFailedFlushLine(t *testing.T) {
 	var logs bytes.Buffer
 	store := newFailingStore(flushes)
 	h := NewMetricsHandler(store, slog.New(slog.NewTextHandler(&logs, nil)))
+	// Batches twice the pending bound over the run, so records are dropped
+	// before shutdown and the first drop is the first ERROR line.
+	const batch = 2 * metricsPendingMax / flushes
 	for i := 0; i < flushes; i++ {
-		h.Enqueue(make([]model.MetricRecord, metricsFlushSize))
+		h.Enqueue(make([]model.MetricRecord, batch))
 	}
 	runUntilFlushes(t, store, flushes, h.Run)
-	assertCappedFailureLog(t, logs.String(), flushes*metricsFlushSize)
+	assertCappedFailureLog(t, logs.String(), flushes*batch)
 }
 
 // The rest goes out once the interval has passed, also with no new failure.

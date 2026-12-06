@@ -2,7 +2,6 @@ package ingest
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"time"
 
@@ -68,50 +67,25 @@ func (h *LogsHandler) Run(ctx context.Context) {
 	ticker := time.NewTicker(logsFlushInterval)
 	defer ticker.Stop()
 
-	var pending []model.LogRecord
-	retained := false
-	failures := flushFailures{logger: h.logger, msg: "logs insert failed"}
-	defer func() { failures.report(time.Now(), true) }()
-
-	flush := func() {
-		failures.report(time.Now(), false)
-		if len(pending) == 0 {
-			return
-		}
-		if err := h.repo.InsertLogs(context.Background(), pending); err != nil {
-			retained = true
-			if over := len(pending) - logsPendingMax; over > 0 {
-				failures.add(over, err, time.Now())
-				pending = append(pending[:0], pending[over:]...)
-			}
-			return
-		}
-		if retained {
-			h.logger.Warn("logs insert recovered after a failed flush", "count", len(pending))
-			retained = false
-		}
-		pending = pending[:0]
-	}
+	batch := newRetainedBatch("logs", logsPendingMax, h.logger, h.repo.InsertLogs)
 
 	for {
 		select {
 		case recs := <-h.ch:
-			pending = append(pending, recs...)
-			if len(pending) >= logsFlushSize {
-				flush()
+			batch.add(recs)
+			if batch.size() >= logsFlushSize {
+				batch.flush()
 			}
 		case <-ticker.C:
-			flush()
+			batch.flush()
 		case <-ctx.Done():
+			// Drain buffered batches before returning.
 			for {
 				select {
 				case recs := <-h.ch:
-					pending = append(pending, recs...)
+					batch.add(recs)
 				default:
-					flush()
-					if len(pending) > 0 {
-						failures.add(len(pending), errors.New("flush failed at shutdown"), time.Now())
-					}
+					batch.finish()
 					return
 				}
 			}
