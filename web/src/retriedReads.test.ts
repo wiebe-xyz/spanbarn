@@ -27,7 +27,11 @@ beforeAll(() => {
   initInstrumentation()
 })
 
-beforeEach(() => server.mockReset())
+// The braces matter: vitest runs a function returned from beforeEach as its
+// teardown, and mockReset returns the mock.
+beforeEach(() => {
+  server.mockReset()
+})
 
 afterAll(() => {
   vi.useRealTimers()
