@@ -45,6 +45,7 @@ type alertRequest struct {
 	Type             string            `json:"type"`
 	Threshold        float64           `json:"threshold"`
 	ComparisonWindow int               `json:"comparisonWindow"`
+	ForMinutes       int               `json:"forMinutes"`
 	CooldownMinutes  int               `json:"cooldownMinutes"`
 	WebhookURL       string            `json:"webhookUrl"`
 	Email            string            `json:"email"`
@@ -63,6 +64,7 @@ type alertResponse struct {
 	Type             string            `json:"type"`
 	Threshold        float64           `json:"threshold"`
 	ComparisonWindow int               `json:"comparisonWindow"`
+	ForMinutes       int               `json:"forMinutes"`
 	CooldownMinutes  int               `json:"cooldownMinutes"`
 	WebhookURL       string            `json:"webhookUrl"`
 	Email            string            `json:"email"`
@@ -84,6 +86,7 @@ func toAlertResponse(a service.Alert) alertResponse {
 		Type:             a.Type,
 		Threshold:        a.Threshold,
 		ComparisonWindow: a.ComparisonWindow,
+		ForMinutes:       a.ForMinutes,
 		CooldownMinutes:  a.CooldownMinutes,
 		WebhookURL:       a.WebhookURL,
 		Email:            a.Email,
@@ -182,6 +185,7 @@ func (h *alertHandlers) handleCreate(w http.ResponseWriter, r *http.Request) {
 		Type:             req.Type,
 		Threshold:        req.Threshold,
 		ComparisonWindow: req.ComparisonWindow,
+		ForMinutes:       req.ForMinutes,
 		CooldownMinutes:  req.CooldownMinutes,
 		WebhookURL:       req.WebhookURL,
 		Email:            req.Email,
@@ -219,6 +223,18 @@ func (h *alertHandlers) findAlert(projectID, id int64) (service.Alert, bool) {
 	return service.Alert{}, false
 }
 
+// maxForMinutes caps how long a metric alert can ask the value to stay over the
+// threshold, which also caps how far back one evaluation reads.
+const maxForMinutes = 24 * 60
+
+// validateForMinutes returns the client error message, or "" when n is valid.
+func validateForMinutes(n int) string {
+	if n < 0 || n > maxForMinutes {
+		return "forMinutes must be between 0 and 1440"
+	}
+	return ""
+}
+
 // normalizeCreateAlertRequest validates a create request and fills in its
 // defaults. It returns the client error message, or "" when the request is valid.
 func normalizeCreateAlertRequest(req *alertRequest) string {
@@ -240,6 +256,9 @@ func normalizeCreateAlertRequest(req *alertRequest) string {
 		}
 	} else if req.Service == "" {
 		return "service is required for this alert type"
+	}
+	if msg := validateForMinutes(req.ForMinutes); msg != "" {
+		return msg
 	}
 	if req.ComparisonWindow <= 0 {
 		req.ComparisonWindow = 10
@@ -275,6 +294,11 @@ func (h *alertHandlers) handleUpdate(w http.ResponseWriter, r *http.Request, id 
 		}
 	}
 
+	if msg := validateForMinutes(req.ForMinutes); msg != "" {
+		writeError(w, http.StatusBadRequest, msg, "")
+		return
+	}
+
 	alert := service.Alert{
 		ID:               id,
 		Environment:      req.Environment,
@@ -283,6 +307,7 @@ func (h *alertHandlers) handleUpdate(w http.ResponseWriter, r *http.Request, id 
 		Type:             req.Type,
 		Threshold:        req.Threshold,
 		ComparisonWindow: req.ComparisonWindow,
+		ForMinutes:       req.ForMinutes,
 		CooldownMinutes:  req.CooldownMinutes,
 		WebhookURL:       req.WebhookURL,
 		Email:            req.Email,

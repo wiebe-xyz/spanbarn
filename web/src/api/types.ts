@@ -368,6 +368,8 @@ export type Alert = {
   type: 'latency' | 'error_rate' | 'metric_threshold'
   threshold: number
   comparisonWindow: number
+  /** metric_threshold: minutes the value has to stay over the threshold */
+  forMinutes?: number
   cooldownMinutes: number
   webhookUrl: string
   email: string

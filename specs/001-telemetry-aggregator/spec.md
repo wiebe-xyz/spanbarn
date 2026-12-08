@@ -62,7 +62,8 @@ Spans go to an in-memory queue, then an NDJSON spool, then a background worker.
 
 **Acceptance Scenarios**:
 
-1. **Given** an alert on a service and operation, **When** the current bucket crosses the threshold against the rolling average, **Then** a webhook or email is sent once per cooldown.
+1. **Given** a latency or error rate alert on a service and operation, **When** the current bucket reaches the threshold and is more than 20% above the rolling average, **Then** a webhook or email is sent once per cooldown.
+2. **Given** a metric threshold alert, **When** the metric is over the threshold, for the whole of its "for N minutes" when one is set, **Then** a webhook or email is sent, and again after each cooldown while it stays over.
 
 ### US8 - Multi-language SDKs (Priority: P2)
 
@@ -203,6 +204,7 @@ Each requirement names the issue that asked for it and the test that proves it. 
 - **FR-051**: The read-only database handle of a `reader` or `ingest` process connects on use. While the database cannot be opened, a stored API key answers 503 with `Retry-After` (the static key still works), and the same process serves it once the file can be opened, without a restart. Test: `TestReadHandleRecoversOnceTheDatabaseCanBeOpened`. [#637, #639]
 - **FR-052**: A failed session check (`AuthGate`, `GET /api/v1/me`) other than a 401 lets the page render, and an unhandled rejection carrying the error that check caught is not sent as a client error. The browser raises one when a script outside the app holds the same request without handling it. Other unhandled rejections are reported as before. Test: `web/src/sessionCheckError.test.tsx`. [#648]
 - **FR-053**: A 503 `query_timeout` that the UI is about to retry is not sent as a client error. The answer that makes the client give up, a `query_timeout` on a request nothing retries, and any other 5xx are sent. Test: `web/src/retriedReads.test.ts`. [#653]
+- **FR-054**: A `metric_threshold` alert MUST fire whenever the value is over its threshold, whatever the earlier values were, and MUST repeat once per cooldown while it stays over. With `forMinutes` set, every rollup bucket covering that stretch MUST be over the threshold with none missing. A newest bucket older than two bucket widths plus 5 minutes MUST NOT fire the alert. Latency and error rate alerts keep the comparison with the rolling average. Issues: [#655](https://github.com/wiebe-xyz/spanbarn/issues/655). Tests: `internal/alert/metric_threshold_test.go::TestMetricThresholdFiresWheneverTheValueIsOver`, `internal/alert/metric_threshold_test.go::TestMetricThresholdRepeatsAfterTheCooldown`, `internal/repository/alert_test.go::TestAlertForMinutesRoundTrip`.
 
 ## Non-Functional Requirements
 

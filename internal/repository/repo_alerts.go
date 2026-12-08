@@ -17,14 +17,14 @@ func (r *Repository) ListAlerts(projectID int64) ([]Alert, error) {
 	if projectID == 0 {
 		rows, err = r.db.Query(
 			`SELECT id, project_id, environment, service, operation, type, threshold,
-				comparison_window, cooldown_minutes, COALESCE(webhook_url,''), COALESCE(email,''),
+				comparison_window, for_minutes, cooldown_minutes, COALESCE(webhook_url,''), COALESCE(email,''),
 				enabled, metric_name, metric_agg, label_filters, last_triggered_at, created_at
 			FROM alerts ORDER BY id`,
 		)
 	} else {
 		rows, err = r.db.Query(
 			`SELECT id, project_id, environment, service, operation, type, threshold,
-				comparison_window, cooldown_minutes, COALESCE(webhook_url,''), COALESCE(email,''),
+				comparison_window, for_minutes, cooldown_minutes, COALESCE(webhook_url,''), COALESCE(email,''),
 				enabled, metric_name, metric_agg, label_filters, last_triggered_at, created_at
 			FROM alerts WHERE project_id = ? ORDER BY id`,
 			projectID,
@@ -40,7 +40,7 @@ func (r *Repository) ListAlerts(projectID int64) ([]Alert, error) {
 		var enabled int
 		if err := rows.Scan(
 			&a.ID, &a.ProjectID, &a.Environment, &a.Service, &a.Operation, &a.Type, &a.Threshold,
-			&a.ComparisonWindow, &a.CooldownMinutes, &a.WebhookURL, &a.Email,
+			&a.ComparisonWindow, &a.ForMinutes, &a.CooldownMinutes, &a.WebhookURL, &a.Email,
 			&enabled, &a.MetricName, &a.MetricAgg, &a.LabelFilters, &a.LastTriggeredAt, &a.CreatedAt,
 		); err != nil {
 			return nil, err
@@ -69,11 +69,11 @@ func (r *Repository) CreateAlert(a Alert) (int64, error) {
 		}
 		res, e := db.Exec(
 			`INSERT INTO alerts (project_id, environment, service, operation, type, threshold,
-				comparison_window, cooldown_minutes, webhook_url, email, enabled,
+				comparison_window, for_minutes, cooldown_minutes, webhook_url, email, enabled,
 				metric_name, metric_agg, label_filters)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			a.ProjectID, a.Environment, a.Service, a.Operation, a.Type, a.Threshold,
-			a.ComparisonWindow, a.CooldownMinutes, a.WebhookURL, a.Email, enabled,
+			a.ComparisonWindow, a.ForMinutes, a.CooldownMinutes, a.WebhookURL, a.Email, enabled,
 			a.MetricName, a.MetricAgg, normalizeLabelFilters(a.LabelFilters),
 		)
 		if e != nil {
@@ -93,11 +93,11 @@ func (r *Repository) UpdateAlert(a Alert) error {
 		}
 		res, err := db.Exec(
 			`UPDATE alerts SET environment = ?, service = ?, operation = ?, type = ?, threshold = ?,
-				comparison_window = ?, cooldown_minutes = ?, webhook_url = ?, email = ?, enabled = ?,
+				comparison_window = ?, for_minutes = ?, cooldown_minutes = ?, webhook_url = ?, email = ?, enabled = ?,
 				metric_name = ?, metric_agg = ?, label_filters = ?
 			WHERE id = ?`,
 			a.Environment, a.Service, a.Operation, a.Type, a.Threshold,
-			a.ComparisonWindow, a.CooldownMinutes, a.WebhookURL, a.Email, enabled,
+			a.ComparisonWindow, a.ForMinutes, a.CooldownMinutes, a.WebhookURL, a.Email, enabled,
 			a.MetricName, a.MetricAgg, normalizeLabelFilters(a.LabelFilters),
 			a.ID,
 		)
