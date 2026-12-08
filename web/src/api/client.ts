@@ -50,6 +50,7 @@ import type {
 } from './types'
 import type { FilterExpr } from '../filters/model'
 import { withEnvironment } from '../environment'
+import { markRetriedRead } from '../retriedReads'
 import type {
   DashboardFilter,
   DashboardCounts,
@@ -92,12 +93,15 @@ async function fetchJSONOnce<T>(
   url: string,
   init?: RequestInit,
   onHeaders?: (headers: Headers) => void,
+  retriesQueryTimeout = false,
 ): Promise<T> {
-  const res = await fetch(url, {
+  const request: RequestInit = {
     headers: { 'Content-Type': 'application/json', ...init?.headers },
     credentials: 'same-origin',
     ...init,
-  })
+  }
+  if (retriesQueryTimeout) markRetriedRead(request)
+  const res = await fetch(url, request)
 
   // Optional chaining: unit tests stub fetch with plain objects lacking headers.
   if (res.headers?.get('X-Session-Refresh-Due') === '1') {
@@ -156,10 +160,11 @@ export async function fetchJSON<T>(
   const isRead = !init?.method || init.method.toUpperCase() === 'GET'
   const target = isRead ? withEnvironment(url) : url
   for (let attempt = 0; ; attempt++) {
+    const retries = isRead && attempt < QUERY_TIMEOUT_RETRIES
     try {
-      return await fetchJSONOnce<T>(target, init, onHeaders)
+      return await fetchJSONOnce<T>(target, init, onHeaders, retries)
     } catch (err) {
-      if (!isRead || !isQueryTimeout(err) || attempt >= QUERY_TIMEOUT_RETRIES || init?.signal?.aborted) {
+      if (!retries || !isQueryTimeout(err) || init?.signal?.aborted) {
         throw err
       }
       await sleep(err.retryAfterMs ?? QUERY_TIMEOUT_DEFAULT_WAIT_MS)
