@@ -341,27 +341,26 @@ func sumByBucket(rows []repository.Aggregate) []repository.Aggregate {
 	return out
 }
 
-// maybeTrigger applies the shared threshold + significant-increase gate and, if
-// crossed, sends notifications and records the trigger time. hasHistory tells it
-// whether a rolling baseline was available for the >20% increase check.
+// maybeTrigger is the gate of latency and error rate alerts, which watch for a
+// change: the current value has to reach the threshold and, when there is a
+// rolling baseline, be more than 20% above it. Metric threshold alerts do not
+// come through here.
 func (e *Evaluator) maybeTrigger(ctx context.Context, span trace.Span, a repository.Alert, currentVal, avgVal float64, hasHistory bool, now time.Time) error {
-	// Check if current exceeds threshold.
 	if currentVal < a.Threshold {
 		return nil
 	}
-
-	// Check if current is significantly higher than average (>20% increase).
-	// If there's no history, we still alert if threshold is exceeded.
-	if hasHistory && avgVal > 0 {
-		increase := (currentVal - avgVal) / avgVal
-		if increase <= 0.20 {
-			return nil
-		}
+	if hasHistory && avgVal > 0 && (currentVal-avgVal)/avgVal <= 0.20 {
+		return nil
 	}
+	return e.fire(ctx, span, a, currentVal, avgVal, now)
+}
 
-	target := a.Service
+// fire sends the notifications of a triggered alert and records the trigger
+// time, which starts the cooldown.
+func (e *Evaluator) fire(ctx context.Context, span trace.Span, a repository.Alert, currentVal, avgVal float64, now time.Time) error {
+	target, what := a.Service, a.Type+" regression on"
 	if a.Type == "metric_threshold" {
-		target = a.MetricName
+		target, what = a.MetricName, "threshold exceeded on"
 	}
 
 	span.AddEvent("alert.triggered", trace.WithAttributes(
@@ -388,7 +387,7 @@ func (e *Evaluator) maybeTrigger(ctx context.Context, span trace.Span, a reposit
 	}
 
 	if a.Email != "" {
-		subject := fmt.Sprintf("[SpanBarn Alert] %s regression on %s", a.Type, target)
+		subject := fmt.Sprintf("[SpanBarn Alert] %s %s", what, target)
 		body := fmt.Sprintf(
 			"Alert triggered for %s\n\nType: %s\nCurrent: %.2f\nAverage: %.2f\nThreshold: %.2f\nTriggered at: %s",
 			target, a.Type, currentVal, avgVal, a.Threshold, now.Format(time.RFC3339),
