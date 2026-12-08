@@ -1,4 +1,5 @@
 import { wasHandled } from './handledErrors'
+import { isRetriedQueryTimeout } from './retriedReads'
 import { installStaleChunkHandler } from './staleChunk'
 import { createTelemetryGate, spanStatusFor, TELEMETRY_PATH } from './telemetryGate'
 
@@ -227,10 +228,10 @@ function instrumentFetch() {
         telemetryGate.observe(new URL(url, location.origin).pathname, response.status)
 
         if (!response.ok && response.status >= 500) {
-          reportError(
-            new Error(`HTTP ${response.status} ${method} ${url}`),
-            { type: 'http_error', status: String(response.status) },
-          )
+          const error = new Error(`HTTP ${response.status} ${method} ${url}`)
+          void isRetriedQueryTimeout(init, response).then((retried) => {
+            if (!retried) reportError(error, { type: 'http_error', status: String(response.status) })
+          })
         }
 
         return response
