@@ -198,3 +198,27 @@ func TestProjectOrganizationsRoundTrip(t *testing.T) {
 		t.Fatal("setting an unknown project succeeded")
 	}
 }
+
+func TestAlertForMinutesRoundTrip(t *testing.T) {
+	repo := setupTestDB(t)
+	p, _ := repo.CreateProject("proj", "Project")
+
+	rule := Alert{ProjectID: p.ID, Type: "metric_threshold", MetricName: "queue.depth", MetricAgg: "avg", ForMinutes: 5, CooldownMinutes: 30, Enabled: true}
+	id, err := repo.CreateAlert(rule)
+	if err != nil {
+		t.Fatalf("CreateAlert: %v", err)
+	}
+	alerts, err := repo.ListAlerts(p.ID)
+	if err != nil || len(alerts) != 1 || alerts[0].ForMinutes != 5 {
+		t.Fatalf("after create: alerts = %+v, err = %v, want ForMinutes 5", alerts, err)
+	}
+
+	rule.ID, rule.ForMinutes = id, 10
+	if err := repo.UpdateAlert(rule); err != nil {
+		t.Fatalf("UpdateAlert: %v", err)
+	}
+	alerts, err = repo.ListAlerts(0)
+	if err != nil || len(alerts) != 1 || alerts[0].ForMinutes != 10 {
+		t.Fatalf("after update: alerts = %+v, err = %v, want ForMinutes 10", alerts, err)
+	}
+}

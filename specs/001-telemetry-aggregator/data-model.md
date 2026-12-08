@@ -293,9 +293,10 @@ Same schema as `spans` table, but:
 | project_id | INTEGER | FK → projects |
 | service | TEXT | |
 | operation | TEXT | |
-| type | TEXT | 'latency' or 'error_rate' |
-| threshold | REAL | ms for latency, fraction for error_rate |
-| comparison_window | INTEGER | Number of previous buckets to average |
+| type | TEXT | 'latency', 'error_rate' or 'metric_threshold' |
+| threshold | REAL | ms for latency, percent for error_rate, the metric's own unit for metric_threshold |
+| comparison_window | INTEGER | Number of previous buckets to average (latency and error_rate) |
+| for_minutes | INTEGER | metric_threshold: how long the value has to stay over the threshold, 0 fires on the newest bucket |
 | cooldown_minutes | INTEGER | Min time between alerts |
 | webhook_url | TEXT | Nullable |
 | email | TEXT | Nullable |

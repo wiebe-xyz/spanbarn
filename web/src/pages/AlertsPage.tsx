@@ -13,6 +13,7 @@ type AlertFormState = {
   type: AlertType
   threshold: string
   comparisonWindow: string
+  forMinutes: string
   cooldownMinutes: string
   webhookUrl: string
   email: string
@@ -28,6 +29,7 @@ const emptyForm = (): AlertFormState => ({
   type: 'latency',
   threshold: '',
   comparisonWindow: '10',
+  forMinutes: '0',
   cooldownMinutes: '30',
   webhookUrl: '',
   email: '',
@@ -61,6 +63,7 @@ function alertToForm(a: Alert): AlertFormState {
     type: a.type,
     threshold: String(a.threshold),
     comparisonWindow: String(a.comparisonWindow),
+    forMinutes: String(a.forMinutes ?? 0),
     cooldownMinutes: String(a.cooldownMinutes),
     webhookUrl: a.webhookUrl,
     email: a.email,
@@ -81,6 +84,13 @@ function thresholdDisplay(a: Alert) {
   if (a.type === 'latency') return `> ${a.threshold} ms`
   if (a.type === 'error_rate') return `> ${a.threshold}%`
   return `${a.metricAgg ?? ''} > ${a.threshold}`
+}
+
+// durationDisplay says what the minutes next to a threshold mean: how long a
+// metric has to stay over it, or the window latency and error rate compare with.
+function durationDisplay(a: Alert) {
+  if (a.type !== 'metric_threshold') return `over ${a.comparisonWindow}m`
+  return a.forMinutes ? `for ${a.forMinutes}m` : ''
 }
 
 function relativeTime(iso: string) {
@@ -164,6 +174,7 @@ export function AlertsPage(): ReactElement {
       type: form.type,
       threshold: parseFloat(form.threshold),
       comparisonWindow: parseInt(form.comparisonWindow) || 10,
+      forMinutes: isMetric ? parseInt(form.forMinutes) || 0 : 0,
       cooldownMinutes: parseInt(form.cooldownMinutes) || 30,
       webhookUrl: form.webhookUrl,
       email: form.email,
@@ -327,7 +338,7 @@ export function AlertsPage(): ReactElement {
                       <td className="mono" style={{ fontSize: '0.8125rem' }}>
                         {thresholdDisplay(a)}
                         <span style={{ color: 'var(--text-muted)', fontSize: '0.75rem', marginLeft: '0.375rem' }}>
-                          over {a.comparisonWindow}m
+                          {durationDisplay(a)}
                         </span>
                       </td>
                       <td style={{ fontSize: '0.8125rem', color: 'var(--text-muted)' }}>
@@ -519,16 +530,31 @@ export function AlertsPage(): ReactElement {
 
                 {/* Windows */}
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
-                  <div>
-                    <label style={labelStyle}>Comparison window (min)</label>
-                    <input
-                      style={inputStyle}
-                      type="number"
-                      min="1"
-                      value={form.comparisonWindow}
-                      onChange={(e) => setForm((f) => ({ ...f, comparisonWindow: e.target.value }))}
-                    />
-                  </div>
+                  {form.type === 'metric_threshold' ? (
+                    <div>
+                      <label style={labelStyle} htmlFor="alert-for-minutes">For (min)</label>
+                      <input
+                        id="alert-for-minutes"
+                        style={inputStyle}
+                        type="number"
+                        min="0"
+                        max="1440"
+                        value={form.forMinutes}
+                        onChange={(e) => setForm((f) => ({ ...f, forMinutes: e.target.value }))}
+                      />
+                    </div>
+                  ) : (
+                    <div>
+                      <label style={labelStyle}>Comparison window (min)</label>
+                      <input
+                        style={inputStyle}
+                        type="number"
+                        min="1"
+                        value={form.comparisonWindow}
+                        onChange={(e) => setForm((f) => ({ ...f, comparisonWindow: e.target.value }))}
+                      />
+                    </div>
+                  )}
                   <div>
                     <label style={labelStyle}>Cooldown (min)</label>
                     <input

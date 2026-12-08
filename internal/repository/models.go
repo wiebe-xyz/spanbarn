@@ -310,6 +310,7 @@ type Alert struct {
 	Type             string  `json:"type"`
 	Threshold        float64 `json:"threshold"`
 	ComparisonWindow int     `json:"comparisonWindow"`
+	ForMinutes       int     `json:"forMinutes"` // metric_threshold: how long the value has to stay over
 	CooldownMinutes  int     `json:"cooldownMinutes"`
 	WebhookURL       string  `json:"webhookUrl"`
 	Email            string  `json:"email"`
