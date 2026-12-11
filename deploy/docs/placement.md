@@ -1,19 +1,27 @@
 # Production placement
 
-State after the move of the data volume to ssd2 (2026-11-30, k3s-infra#213).
+Every production workload runs on ssd2 (k3s-infra#213). The data volume moved
+on 2026-11-30; web and both Redis instances followed later.
 
 | Workload | Node | Data claim |
 |---|---|---|
 | `spanbarn` (writer) | ssd2 | `spanbarn-fast-ssd2` |
 | `spanbarn-ingest` (reader) | ssd2 | `spanbarn-fast-ssd2` |
 | `spanbarn-settings-snapshot` (CronJob) | ssd2 | `spanbarn-fast-ssd2` |
-| `spanbarn-web` | layer7-prod | none |
-| `spanbarn-redis` (cache) | layer7-prod | none on ssd2 |
-| `spanbarn-redis-queue` (write queue) | layer7-prod | none on ssd2 |
+| `spanbarn-web` | ssd2 | none |
+| `spanbarn-redis` (cache) | ssd2 | none |
+| `spanbarn-redis-queue` (write queue) | ssd2 | none |
 
-`deploy/k8s/production/patch-ssd2.yaml` gives the three ssd2 workloads their
-node selector, toleration and claim name. The others have no toleration for the
-ssd2 taint, so they are scheduled elsewhere.
+Two patches in `deploy/k8s/production` set the node selector and the toleration
+for the ssd2 taint:
+
+- `patch-ssd2.yaml`: the three workloads that mount the data volume, which also
+  get the claim name.
+- `patch-ssd2-no-volume.yaml`: web and both Redis instances. Removing it from
+  the kustomization moves only these three off ssd2.
+
+Neither Redis keeps data on a volume. A new `spanbarn-redis-queue` pod starts
+empty, and whatever the old one still held is lost.
 
 ## Where the ssd2 volume is defined
 

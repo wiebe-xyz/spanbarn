@@ -1,0 +1,52 @@
+# The pods without a data volume also run on ssd2 (k3s-infra#213), next to the
+# writer and reader that talk to them. patch-ssd2.yaml covers the pods that
+# mount the data volume; this file is separate so that taking it out moves only
+# these three back and leaves the data claim alone.
+#
+# Neither Redis persists anything to a volume. Replacing the pod drops whatever
+# spanbarn-redis-queue still holds, so roll a change to its pod template out at
+# a quiet hour and look at the queue length first.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: spanbarn-redis
+spec:
+  template:
+    spec:
+      nodeSelector:
+        topology.wiebe.xyz/link: wan
+      tolerations:
+        - key: node-role.wiebe.xyz/remote
+          operator: Equal
+          value: "true"
+          effect: NoSchedule
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: spanbarn-redis-queue
+spec:
+  template:
+    spec:
+      nodeSelector:
+        topology.wiebe.xyz/link: wan
+      tolerations:
+        - key: node-role.wiebe.xyz/remote
+          operator: Equal
+          value: "true"
+          effect: NoSchedule
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: spanbarn-web
+spec:
+  template:
+    spec:
+      nodeSelector:
+        topology.wiebe.xyz/link: wan
+      tolerations:
+        - key: node-role.wiebe.xyz/remote
+          operator: Equal
+          value: "true"
+          effect: NoSchedule
