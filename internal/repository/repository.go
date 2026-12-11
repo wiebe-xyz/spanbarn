@@ -242,10 +242,9 @@ func (r *Repository) readsHaveTable(ctx context.Context, table string) (bool, er
 }
 
 // distinctProjectIDs enumerates the distinct project_ids present in a
-// project-keyed table using a loose-index-scan: each step seeks the next
-// project_id via the leading index column, so it is cheap even on a huge table
-// and — unlike reading the projects table — also covers rows of deleted
-// projects. table is a trusted internal constant, never user input.
+// project-keyed table with projectIDs' loose index scan, so it is cheap even on
+// a huge table and, unlike reading the projects table, also covers rows of
+// deleted projects. table is a trusted internal constant, never user input.
 func (r *Repository) distinctProjectIDs(ctx context.Context, table string) ([]int64, error) {
 	if engine.HeavyFamily(engine.TableFamily(table)) {
 		// Main drops a sharded family's table once it is empty.
@@ -253,27 +252,7 @@ func (r *Repository) distinctProjectIDs(ctx context.Context, table string) ([]in
 			return nil, err
 		}
 	}
-	rows, err := r.db.QueryContext(ctx, `
-		WITH RECURSIVE dp(pid) AS (
-			SELECT MIN(project_id) FROM `+table+`
-			UNION ALL
-			SELECT (SELECT MIN(project_id) FROM `+table+` WHERE project_id > dp.pid)
-			FROM dp WHERE dp.pid IS NOT NULL
-		)
-		SELECT pid FROM dp WHERE pid IS NOT NULL`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var pids []int64
-	for rows.Next() {
-		var pid int64
-		if err := rows.Scan(&pid); err != nil {
-			return nil, err
-		}
-		pids = append(pids, pid)
-	}
-	return pids, rows.Err()
+	return projectIDs(ctx, r.db, table)
 }
 
 // deleteOlderThanPerProject deletes rows older than cutoff from a project-keyed
