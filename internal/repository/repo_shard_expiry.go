@@ -199,8 +199,20 @@ func (r *Repository) trimShard(ctx context.Context, row engine.ShardRow, cutoff,
 	return total, err
 }
 
+// projectIDsSQL lists the distinct project ids of table in ascending order, one
+// index seek per project, on an index that starts with project_id. SELECT
+// DISTINCT reads every entry of that index: over a day of logs it held the
+// write slot for 13s on 2026-12-11 (#422).
+func projectIDsSQL(table string) string {
+	return `WITH RECURSIVE p(id) AS (
+		SELECT min(project_id) FROM ` + table + `
+		UNION ALL
+		SELECT (SELECT min(project_id) FROM ` + table + ` WHERE project_id > p.id) FROM p WHERE p.id IS NOT NULL
+	) SELECT id FROM p WHERE id IS NOT NULL`
+}
+
 func projectIDs(ctx context.Context, db rowQuerier, table string) ([]int64, error) {
-	rows, err := db.QueryContext(ctx, `SELECT DISTINCT project_id FROM `+table)
+	rows, err := db.QueryContext(ctx, projectIDsSQL(table))
 	if err != nil {
 		return nil, err
 	}
