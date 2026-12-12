@@ -274,11 +274,11 @@ export function TracesPage(): ReactElement {
     if (initialLoadDone.current) return
     if (!exclusionsReady) return
     initialLoadDone.current = true
+    exclusionsSearched.current = exclusions
     if (viewMode === 'grouped') {
       void searchGroups() // eslint-disable-line react-hooks/set-state-in-effect -- data fetching is a valid effect pattern
       return
     }
-    exclusionsSearched.current = exclusions
     void searchTraces(offset)
   }, [exclusionsReady]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -290,11 +290,15 @@ export function TracesPage(): ReactElement {
     }
   }, [viewMode]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Re-search from page 1 when exclusions change (only in detail mode; groups load via own mechanism)
+  // Re-search when exclusions change: the grouped table or the trace list from page 1.
   useEffect(() => {
-    if (viewMode !== 'detail' || !initialLoadDone.current) return
+    if (!initialLoadDone.current) return
     if (exclusionsSearched.current === exclusions) return
     exclusionsSearched.current = exclusions
+    if (viewMode === 'grouped') {
+      void searchGroups() // eslint-disable-line react-hooks/set-state-in-effect -- data fetching is a valid effect pattern
+      return
+    }
     void searchTraces(0) // eslint-disable-line react-hooks/set-state-in-effect -- data fetching is a valid effect pattern
   }, [exclusions]) // eslint-disable-line react-hooks/exhaustive-deps
 
