@@ -22,6 +22,8 @@
 #   4. Duplication — count of duplicate clone groups.
 #   5. Boundaries  — soak (scripts/boundarycheck).
 #   6. Infra       — soak (scripts/infracheck).
+#   7. Web and Python SDK — file length and complexity (scripts/quality-size.sh),
+#      the same two metrics as the Go side, one count baseline per language.
 #
 # Run locally with `make quality-gate`.
 set -euo pipefail
@@ -30,6 +32,8 @@ SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 REPO_ROOT=$(cd -- "$SCRIPT_DIR/.." && pwd)
 # shellcheck source=scripts/quality-lib.sh
 . "$SCRIPT_DIR/quality-lib.sh"
+# shellcheck source=scripts/quality-size.sh
+. "$SCRIPT_DIR/quality-size.sh"
 QG_THRESHOLDS_FILE="$SCRIPT_DIR/quality-thresholds.conf"
 
 UPDATE=0
@@ -44,6 +48,8 @@ THRESHOLD_KEYS=(
   COVERAGE_STALE_MARGIN COMPLEXITY CYCLO_MAX_COUNT FILE_LINES
   FILELEN_MAX_COUNT FILE_HARD_CAP DUPL_TOKENS DUPL_MAX_GROUPS
   BOUNDARIES_MODE INFRA_MODE
+  WEB_FILELEN_MAX_COUNT WEB_CYCLO_MAX_COUNT WEB_MIN_FILES
+  PY_FILELEN_MAX_COUNT PY_CYCLO_MAX_COUNT PY_MIN_FILES RUFF_VERSION
 )
 qg_guard_env "${THRESHOLD_KEYS[@]}"
 
@@ -60,6 +66,13 @@ DUPL_TOKENS=$(qg_threshold DUPL_TOKENS)
 DUPL_MAX_GROUPS=$(qg_threshold DUPL_MAX_GROUPS)
 BOUNDARIES_MODE=$(qg_threshold BOUNDARIES_MODE)
 INFRA_MODE=$(qg_threshold INFRA_MODE)
+WEB_FILELEN_MAX_COUNT=$(qg_threshold WEB_FILELEN_MAX_COUNT)
+WEB_CYCLO_MAX_COUNT=$(qg_threshold WEB_CYCLO_MAX_COUNT)
+WEB_MIN_FILES=$(qg_threshold WEB_MIN_FILES)
+PY_FILELEN_MAX_COUNT=$(qg_threshold PY_FILELEN_MAX_COUNT)
+PY_CYCLO_MAX_COUNT=$(qg_threshold PY_CYCLO_MAX_COUNT)
+PY_MIN_FILES=$(qg_threshold PY_MIN_FILES)
+RUFF_VERSION=$(qg_threshold RUFF_VERSION)
 
 # Pinned tool versions (avoid @latest drift across CI runs).
 GOCYCLO="go run github.com/fzipp/gocyclo/cmd/gocyclo@v0.6.0"
@@ -212,8 +225,59 @@ case "$(qg_cmp_count "$dupl_groups" "$DUPL_MAX_GROUPS")" in
   stale) is_stale "$label" ;;
 esac
 
-# --- 5. Boundaries (soak) ---------------------------------------------------
-# --- 6. Infra (soak) --------------------------------------------------------
+# --- 5. Web (TypeScript) and Python SDK: file length and complexity ---------
+# The same two ratchets as sections 2 and 3, one count baseline per language.
+# FILE_LINES, FILE_HARD_CAP and COMPLEXITY are shared with the Go side. Tests
+# are excluded. A measurement that reads fewer files than its floor exits 2
+# (scripts/quality-size.sh), so an empty read never passes for a clean tree.
+WEB_DIR=web/src
+PY_DIR=sdks/python
+
+# size_ratchet LABEL KEY MEASURED BASELINE OFFENDERS — one count ratchet line.
+# --update-baseline rewrites KEY to the measurement.
+size_ratchet() {
+  local what=$1 key=$2 measured=$3 baseline=$4 offenders=$5 label
+  if [ "$UPDATE" -eq 1 ]; then qg_set_threshold "$key" "$measured"; fi
+  label="$what: $measured (baseline $baseline)"
+  case "$(qg_cmp_count "$measured" "$baseline")" in
+    ok)    note "$label" "OK" ;;
+    over)  regressed "$label"; echo "    offenders:"; printf '%s\n' "$offenders" | sed 's/^/      /' ;;
+    stale) is_stale "$label" ;;
+  esac
+}
+
+# size_filelen LANG KEY BASELINE SOURCES — file length for one language, with
+# the hard cap checked on top of the count.
+size_filelen() {
+  local lang=$1 key=$2 baseline=$3 sources=$4 big count over_cap
+  big=$(printf '%s\n' "$sources" | qs_long_files "$FILE_LINES")
+  count=$(printf '%s' "$big" | grep -c . || true)
+  over_cap=$(printf '%s\n' "$big" | awk -v cap="$FILE_HARD_CAP" '$1 > cap {print}')
+  if [ -n "$over_cap" ]; then
+    regressed "$lang files over $FILE_LINES lines: $count (cap $FILE_HARD_CAP)"
+    echo "    over hard cap $FILE_HARD_CAP:"; printf '%s\n' "$over_cap" | sed 's/^/      /'
+    return
+  fi
+  size_ratchet "$lang files over $FILE_LINES lines" "$key" "$count" "$baseline" "$big"
+}
+
+web_sources=$(qs_web_sources "$WEB_DIR")
+qs_floor "web source listing" "$(printf '%s\n' "$web_sources" | grep -c . || true)" "$WEB_MIN_FILES"
+size_filelen "web" WEB_FILELEN_MAX_COUNT "$WEB_FILELEN_MAX_COUNT" "$web_sources"
+oxlint_bin=$(qs_oxlint_bin "$REPO_ROOT")
+web_cyclo=$(qs_web_cyclo "$oxlint_bin" "$WEB_DIR" "$COMPLEXITY" "$WEB_MIN_FILES")
+size_ratchet "web functions over complexity $COMPLEXITY" WEB_CYCLO_MAX_COUNT \
+  "$(printf '%s' "$web_cyclo" | grep -c . || true)" "$WEB_CYCLO_MAX_COUNT" "$web_cyclo"
+
+py_sources=$(qs_py_sources "$PY_DIR")
+size_filelen "python" PY_FILELEN_MAX_COUNT "$PY_FILELEN_MAX_COUNT" "$py_sources"
+ruff_bin=$(qs_ruff_bin "$REPO_ROOT" "$RUFF_VERSION")
+py_cyclo=$(printf '%s\n' "$py_sources" | qs_py_cyclo "$ruff_bin" "$COMPLEXITY" "$PY_MIN_FILES")
+size_ratchet "python functions over complexity $COMPLEXITY" PY_CYCLO_MAX_COUNT \
+  "$(printf '%s' "$py_cyclo" | grep -c . || true)" "$PY_CYCLO_MAX_COUNT" "$py_cyclo"
+
+# --- 6. Boundaries (soak) ---------------------------------------------------
+# --- 7. Infra (soak) --------------------------------------------------------
 # Both run their own ratchet. While the mode is `report` they print and never
 # fail the build; flipping the mode to `enforce` in the thresholds file is the
 # whole of the change that makes them blocking.
