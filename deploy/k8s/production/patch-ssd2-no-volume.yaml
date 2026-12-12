@@ -3,10 +3,11 @@
 # mount the data volume; this file is separate so that taking it out moves only
 # these three back and leaves the data claim alone.
 #
-# Neither Redis uses a volume claim. spanbarn-redis-queue keeps an append-only
-# file on an emptyDir, which a container restart reloads. Replacing the pod
-# drops whatever it still holds, so roll a change to its pod template out at a
-# quiet hour and look at the queue length first.
+# The cache Redis and web use no volume. spanbarn-redis-queue keeps its
+# append-only file on the small ssd2 claim spanbarn-queue-ssd2 (1Gi, subPath
+# redis-queue, k3s-infra#273), so a restart or a replaced pod reloads the queue.
+# Staging and testing keep the emptyDir from the base. The pod is Recreate,
+# so one Redis owns the file; roll a change to its template out at a quiet hour.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -29,6 +30,17 @@ metadata:
 spec:
   template:
     spec:
+      volumes:
+        - name: queue-data
+          emptyDir: null
+          persistentVolumeClaim:
+            claimName: spanbarn-queue-ssd2
+      containers:
+        - name: redis
+          volumeMounts:
+            - name: queue-data
+              mountPath: /data
+              subPath: redis-queue
       nodeSelector:
         topology.wiebe.xyz/link: wan
       tolerations:

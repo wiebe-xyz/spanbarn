@@ -20,11 +20,15 @@ for the ssd2 taint:
 - `patch-ssd2-no-volume.yaml`: web and both Redis instances. Removing it from
   the kustomization moves only these three off ssd2.
 
-Neither Redis uses a volume claim. `spanbarn-redis-queue` writes an append-only
-file to an emptyDir (`appendfsync everysec`), so a container restart reloads the
-queue. A new `spanbarn-redis-queue` pod starts empty, and whatever the old one
-still held is lost. The reader's spool also sits on an emptyDir and has the same
-limit: it survives a container restart and not a pod replacement.
+The cache Redis uses no volume. `spanbarn-redis-queue` writes an append-only
+file (`appendfsync everysec`) to the claim `spanbarn-queue-ssd2` (1Gi, subPath
+`redis-queue`, defined in k3s-infra#273), so a restart or a replaced pod reloads
+the queue. The pod is `Recreate`: two Redis processes must never share the file.
+Staging and testing use an emptyDir for the same path.
+
+The reader's spool sits on an emptyDir. It survives a container restart and not
+a pod replacement. It stays off the claim because a rolling update runs two
+reader pods at once and they cannot share one spool directory.
 
 ## Where the ssd2 volume is defined
 

@@ -5,6 +5,12 @@ metadata:
 spec:
   replicas: 1
   revisionHistoryLimit: 2
+  # Recreate: the append-only file must have one Redis on it. A rolling update
+  # would start the new pod while the old one still writes the same directory
+  # on the production claim. The gap is a few seconds; the reader spool and the
+  # forwarder's retries hold the pushes meanwhile.
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app.kubernetes.io/name: spanbarn-redis-queue
@@ -13,6 +19,10 @@ spec:
       labels:
         app.kubernetes.io/name: spanbarn-redis-queue
     spec:
+      # 999 is the redis user of redis:7-alpine. fsGroup lets it write the claim
+      # on production, whose directory is owned by root.
+      securityContext:
+        fsGroup: 999
       containers:
         - name: redis
           image: redis:7-alpine
