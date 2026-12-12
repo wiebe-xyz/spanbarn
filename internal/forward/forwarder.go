@@ -74,7 +74,12 @@ func (f *Forwarder) Run(ctx context.Context) {
 			return
 		case <-ticker.C:
 			if retryDelay > 0 {
-				time.Sleep(retryDelay)
+				select {
+				case <-ctx.Done():
+					f.logger.Info("forwarder stopped")
+					return
+				case <-time.After(retryDelay):
+				}
 			}
 
 			records, newCursor, err := f.spool.Read(cursor, defaultBatchSize)
