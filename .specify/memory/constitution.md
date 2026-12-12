@@ -59,11 +59,14 @@ Sources:
 the build, and a metric better than its baseline fails it too until the
 baseline is refreshed. Every threshold lives in `scripts/quality-thresholds.conf`
 and nowhere else. Complexity (gocyclo 15) and file length (500 lines) stand at
-zero offenders, so a new offender MUST be decomposed, not baselined.
+zero offenders, so a new offender MUST be decomposed, not baselined. The web
+app (`web/src`, oxlint `complexity`) and the Python SDK (ruff C901) carry the
+same two ratchets with their own counts, which start above zero: a new offender
+fails the build, and a count that falls fails it until the baseline follows.
 
 Sources:
-- `scripts/quality-gate.sh`, `scripts/quality-thresholds.conf`
-- `scripts/quality-lib.test.sh`, run by `make quality-gate-test` in the `quality` job
+- `scripts/quality-gate.sh`, `scripts/quality-thresholds.conf`, `scripts/quality-size.sh`
+- `scripts/quality-lib.test.sh` and `scripts/quality-size.test.sh`, run by `make quality-gate-test` in the `quality` job
 - Issue #174
 
 ### V. Credentials are hashed and sessions live on the server

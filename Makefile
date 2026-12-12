@@ -21,7 +21,7 @@ help:
 		'  setup        bootstrap local tooling when manifests exist' \
 		'  test         run spec checks plus available language tests' \
 		'  lint         run available linters and static checks' \
-		'  quality-gate enforce coverage/complexity/file-length/duplication baselines' \
+		'  quality-gate enforce coverage/complexity/file-length/duplication baselines (Go, web, Python SDK)' \
 		'  quality-gate-update  refresh the count baselines in scripts/quality-thresholds.conf' \
 		'  quality-gate-test    run the gate scripts own tests' \
 		'  secret-scan          scan git history for secrets (gitleaks, blocking)' \
@@ -163,6 +163,7 @@ quality-gate-test:
 	@set -eu; \
 	for dir in $(GOCACHE) $(GOMODCACHE); do mkdir -p "$$dir"; done; \
 	bash scripts/quality-lib.test.sh; \
+	bash scripts/quality-size.test.sh; \
 	bash scripts/e2e-targets.test.sh; \
 	sh scripts/diff-coverage.test.sh; \
 	bash scripts/tests/secret-scan.test.sh; \

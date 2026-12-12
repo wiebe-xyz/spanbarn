@@ -165,9 +165,25 @@ jobs:
             | tar -xz -C "$RUNNER_TEMP/bin" kustomize
           chmod +x "$RUNNER_TEMP/bin/kustomize"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Set up pnpm
+        shell: bash
+        run: |
+          . "$GITHUB_WORKSPACE/scripts/use-pnpm.sh"
+          echo "$GITHUB_WORKSPACE/.tools/corepack-bin" >> "$GITHUB_PATH"
+          if [ -d "$GITHUB_WORKSPACE/.tools/corepack/node_modules/.bin" ]; then echo "$GITHUB_WORKSPACE/.tools/corepack/node_modules/.bin" >> "$GITHUB_PATH"; fi
+      - name: Set up Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - name: Install web dependencies
+        # The gate measures web complexity with the oxlint the web app pins
+        # (scripts/quality-size.sh) and exits 2 when it is missing.
+        shell: bash
+        run: pnpm install --frozen-lockfile --filter @spanbarn/web
       - name: Gate script tests
         run: |
           bash scripts/quality-lib.test.sh
+          bash scripts/quality-size.test.sh
           bash scripts/e2e-targets.test.sh
           go test ./scripts/...
       - name: Quality gate
