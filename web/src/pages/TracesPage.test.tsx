@@ -17,6 +17,7 @@ vi.mock('../api/client', async (importOriginal) => {
     getAttributes: vi.fn().mockResolvedValue({ scanned: 0, sample: 1, truncated: false, maxSpans: 0, keys: [] }),
     createSavedQuery: vi.fn().mockResolvedValue({ id: 1 }),
     listTraceExclusions: vi.fn().mockResolvedValue([]),
+    createTraceExclusion: vi.fn().mockResolvedValue({ id: 9 }),
     getTraceGroups: vi.fn().mockResolvedValue([]),
     getExportUrl: vi.fn().mockReturnValue('/export'),
     },
@@ -313,5 +314,33 @@ describe('TracesPage reads go through fetchJSON', () => {
     const services = urls.filter((u) => u.startsWith('/api/v1/services?'))
     expect(services).toHaveLength(1)
     expect(services[0]).not.toContain('server_only')
+  })
+})
+
+describe('TracesPage grouped view exclusions', () => {
+  it('searches the groups again without the operation once it is excluded', async () => {
+    const group = (operation: string) => ({
+      operation, service: 'web', count: 5, errorCount: 0, errorRate: 0, p50Us: 1000, p95Us: 2000, p99Us: 3000,
+    })
+    vi.mocked(api.getTraceGroups).mockClear()
+    vi.mocked(api.getTraceGroups)
+      .mockResolvedValueOnce([group('GET /noise'), group('GET /keep')])
+      .mockResolvedValueOnce([group('GET /keep')])
+    render(
+      <MemoryRouter initialEntries={['/traces?project=1']}>
+        <TracesPage />
+      </MemoryRouter>,
+    )
+    const banNoise = 'Exclude "GET /noise" from results'
+    await waitFor(() => expect(screen.getByTitle(banNoise)).toBeInTheDocument())
+    expect(vi.mocked(api.getTraceGroups)).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(screen.getByTitle(banNoise))
+
+    // The chip for the exclusion also names the operation, so the row is found by its Ban button.
+    await waitFor(() => expect(screen.queryByTitle(banNoise)).not.toBeInTheDocument())
+    expect(screen.getByTitle('Exclude "GET /keep" from results')).toBeInTheDocument()
+    expect(vi.mocked(api.getTraceGroups)).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(api.getTraceGroups).mock.calls[1][6]).toEqual(['GET /noise'])
   })
 })
