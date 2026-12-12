@@ -55,6 +55,7 @@ type RedisWorker struct {
 	// Redis drain fast (cheap unindexed appends) so the queue never backs up.
 	stageOnly bool
 	ledger    *spanledger.Tally
+	events    queueEvents
 	now       func() time.Time
 }
 
@@ -126,6 +127,7 @@ func (w *RedisWorker) Run(ctx context.Context) {
 			// below handles it, and a batch whose reply was lost waits on the
 			// processing list for reclaim. Logging it at error filed a BugBarn
 			// issue for every Redis reconnect.
+			w.events.add(EventConsumeFailed, 1)
 			w.logger.Warn("redis worker: consume failed, retrying", "error", err)
 			// Brief backoff to avoid spinning on a broken Redis connection.
 			select {
@@ -160,10 +162,13 @@ func (w *RedisWorker) finish(ctx context.Context, batch *queue.SpanBatch) {
 func (w *RedisWorker) reclaim(ctx context.Context) {
 	got, err := w.queue.Reclaim(ctx)
 	if got.Batches > 0 {
+		w.events.add(EventReclaimedBatch, int64(got.Batches))
+		w.events.add(EventReclaimedSpans, int64(got.Records))
 		w.logger.Warn("redis worker: reclaimed batches from the processing list, a reply was lost or a writer stopped mid-batch",
 			"batches", got.Batches, "spans", got.Records)
 	}
 	if err != nil && ctx.Err() == nil {
+		w.events.add(EventReclaimFailed, 1)
 		w.logger.Warn("redis worker: reclaim failed, retrying", "error", err)
 	}
 }

@@ -151,7 +151,25 @@ type SpanLedgerWatch struct {
 	// so loss that is gone by then was lateness.
 	recheck time.Duration
 	pending []pendingLoss
+	// queueWindow reports what this process's queue client saw during a bucket.
+	// nil leaves the queue out of the alert line.
+	queueWindow func(bucket time.Time) QueueWindow
 }
+
+// QueueWindow is what a process's queue client saw of the write queue during
+// one five-minute window. A loss that lines up with timeouts or a command that
+// took seconds was a queue stall; a window with neither points elsewhere.
+type QueueWindow struct {
+	Commands int64
+	Errors   int64
+	Timeouts int64
+	MaxMs    int64
+}
+
+// SetQueueWindow makes the loss alert carry the queue client's view of the lost
+// bucket, so the cause shows in the event and not only in pod logs that are gone
+// by the time the alert fires.
+func (w *SpanLedgerWatch) SetQueueWindow(f func(bucket time.Time) QueueWindow) { w.queueWindow = f }
 
 // pendingLoss is a bucket the watch saw loss in and has not yet judged.
 type pendingLoss struct {
@@ -268,7 +286,11 @@ func (w *SpanLedgerWatch) judgePending(ctx context.Context) {
 // logLoss logs a bucket's loss at error level, which files a BugBarn issue,
 // with the counts of the first read and of the read that confirmed it.
 func (w *SpanLedgerWatch) logLoss(first, second model.SpanLedgerRow) {
-	w.logger.Error("span ledger: accepted spans lost before storage",
+	w.logger.Error("span ledger: accepted spans lost before storage", w.lossAttrs(first, second)...)
+}
+
+func (w *SpanLedgerWatch) lossAttrs(first, second model.SpanLedgerRow) []any {
+	attrs := []any{
 		"project_id", second.ProjectID,
 		"bucket", time.Unix(second.Bucket, 0).UTC().Format(time.RFC3339),
 		"lost_spans", spanLedgerLost(second, true),
@@ -280,5 +302,14 @@ func (w *SpanLedgerWatch) logLoss(first, second model.SpanLedgerRow) {
 		"first_lost_spans", spanLedgerLost(first, true),
 		"first_accepted", first.Accepted,
 		"first_forwarded", first.Forwarded,
-		"first_processed", first.Processed)
+		"first_processed", first.Processed}
+	if w.queueWindow != nil {
+		q := w.queueWindow(time.Unix(second.Bucket, 0))
+		attrs = append(attrs,
+			"writer_queue_commands", q.Commands,
+			"writer_queue_errors", q.Errors,
+			"writer_queue_timeouts", q.Timeouts,
+			"writer_queue_max_ms", q.MaxMs)
+	}
+	return attrs
 }

@@ -185,6 +185,7 @@ func runWriterMode(cfg config.Config, logger *slog.Logger) error {
 		return repo.AddSpanLedgerRows(rows)
 	}, logger)
 	apiServer.RegisterWorkerCounters(rw.Counts)
+	apiServer.RegisterQueueEvents(worker.QueueEventNames, rw.QueueEvent)
 	safeGo("redis-worker", &wg, func() { rw.Run(workerCtx) })
 
 	// Span staging (opt-in): the redis worker only appends to spans_staging; this
@@ -207,6 +208,9 @@ func runWriterMode(cfg config.Config, logger *slog.Logger) error {
 	safeGo("key-rejection-consumer", &wg, func() { runKeyRejectionConsumer(workerCtx, writeQueue, repo, logger) })
 	safeGo("span-ledger-consumer", &wg, func() { runSpanLedgerConsumer(workerCtx, writeQueue.SpanLedger(), repo, logger) })
 	ledgerWatch := service.NewSpanLedgerWatch(queryRepo, writeQueue.Len, logger)
+	ledgerWatch.SetQueueWindow(func(bucket time.Time) service.QueueWindow {
+		return service.QueueWindow(writeQueue.Window(bucket))
+	})
 	ledgerWatch.SetRecheck(time.Duration(cfg.SpanLedgerRecheckMinutes) * time.Minute)
 	safeGo("span-ledger-watch", &wg, func() { ledgerWatch.Run(workerCtx) })
 	startCheckpoints(workerCtx, &wg, store, logger)

@@ -89,6 +89,27 @@ func TestRegisterWorkerCountersReadsLiveValues(t *testing.T) {
 	}
 }
 
+// The writer's queue events are read at scrape time, one series per event.
+func TestRegisterQueueEventsReadsLiveValues(t *testing.T) {
+	m := NewMetrics()
+	counts := map[string]int64{}
+	m.RegisterQueueEvents([]string{"consume_failed", "ack_failed"}, func(e string) int64 { return counts[e] })
+	m.RegisterQueueEvents([]string{"ignored"}, nil)
+
+	counts["consume_failed"], counts["ack_failed"] = 4, 1
+	rr := httptest.NewRecorder()
+	m.Handler("").ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	body := rr.Body.String()
+	for _, want := range []string{`writer_queue_events_total{event="consume_failed"} 4`, `writer_queue_events_total{event="ack_failed"} 1`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("metrics missing %q", want)
+		}
+	}
+	if strings.Contains(body, `event="ignored"`) {
+		t.Error("an event registered with no reader appears on the endpoint")
+	}
+}
+
 func TestMetricsMiddleware(t *testing.T) {
 	m := NewMetrics()
 	mw := MetricsMiddleware(m)
