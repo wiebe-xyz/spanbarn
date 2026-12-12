@@ -46,6 +46,14 @@ const (
 // Producers call Publish (LPUSH); the single consumer calls Consume (LMOVE) and Ack.
 type RedisQueue struct {
 	client *redis.Client
+	window *windowHook
+}
+
+// newRedisQueue wraps client and records the latency and errors of its commands.
+func newRedisQueue(client *redis.Client) *RedisQueue {
+	q := &RedisQueue{client: client, window: newWindowHook()}
+	client.AddHook(q.window)
+	return q
 }
 
 // NewRedisQueue connects to Redis at redisURL and verifies connectivity.
@@ -63,7 +71,7 @@ func NewRedisQueue(redisURL string) (*RedisQueue, error) {
 		return nil, fmt.Errorf("queue: redis ping: %w", err)
 	}
 
-	return &RedisQueue{client: client}, nil
+	return newRedisQueue(client), nil
 }
 
 // NewRedisQueueWithRetry connects to Redis at redisURL, retrying with backoff
@@ -82,7 +90,7 @@ func NewRedisQueueWithRetry(ctx context.Context, redisURL string) (*RedisQueue, 
 		err := client.Ping(pingCtx).Err()
 		cancel()
 		if err == nil {
-			return &RedisQueue{client: client}, nil
+			return newRedisQueue(client), nil
 		}
 		client.Close()
 

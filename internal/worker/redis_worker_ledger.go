@@ -48,6 +48,7 @@ func (w *RedisWorker) ack(ctx context.Context, batch *queue.SpanBatch, counts *s
 	if queue.ServerRefused(err) {
 		// A queue at its maxmemory refuses the push. The batch still has to leave
 		// the list, so its counts wait in memory for the periodic report.
+		w.events.add(EventLedgerRefused, 1)
 		w.logger.Warn("redis worker: queue refused the ledger counts, keeping them for the next report", "error", err)
 		if err = w.queue.Ack(ctx, batch); err == nil {
 			w.ledger.Merge(rows)
@@ -55,6 +56,7 @@ func (w *RedisWorker) ack(ctx context.Context, batch *queue.SpanBatch, counts *s
 	}
 	if err != nil {
 		// A batch still on the list replays and is counted then.
+		w.events.add(EventAckFailed, 1)
 		w.logger.Warn("redis worker: ack failed, the batch will replay", "spans", len(batch.Records), "error", err)
 	}
 }

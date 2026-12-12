@@ -98,6 +98,13 @@ func (s *Server) RegisterWorkerCounters(read func() (processed, failed int64)) {
 	}
 }
 
+// RegisterQueueEvents exposes the writer's queue consumer events on /metrics.
+func (s *Server) RegisterQueueEvents(events []string, read func(event string) int64) {
+	if s.metrics != nil {
+		s.metrics.RegisterQueueEvents(events, read)
+	}
+}
+
 // SetOIDCClient wires the optional iambarn OIDC login adapter. When set, the
 // frontend's client-config reports oidc.enabled=true and the SPA redirects to
 // /api/v1/oidc/login on the login screen. Local single-user login still works.

@@ -283,3 +283,47 @@ func TestSpanLedgerEntriesCarryTheEnvironment(t *testing.T) {
 		t.Errorf("staging scope = %+v", scoped)
 	}
 }
+
+// The alert fires 30 minutes or more after the loss, when the pods that saw the
+// queue stall may be gone. The line carries what this process's queue client saw
+// in the lost bucket.
+func TestSpanLedgerAlertCarriesTheQueueWindow(t *testing.T) {
+	at := time.Unix(1_800_003_000, 0)
+	repo := &fakeLedgerReader{rows: []model.SpanLedgerRow{
+		{Bucket: 1_800_001_200, ProjectID: 81, Accepted: 100, Processed: 40},
+	}}
+	w, logs := newLedgerWatch(repo, noBacklog, &at)
+	var asked time.Time
+	w.SetQueueWindow(func(bucket time.Time) QueueWindow {
+		asked = bucket
+		return QueueWindow{Commands: 12, Errors: 3, Timeouts: 2, MaxMs: 10400}
+	})
+
+	at = at.Add(5 * time.Minute)
+	w.Check(context.Background())
+
+	if !asked.Equal(time.Unix(1_800_001_200, 0)) {
+		t.Errorf("queue window asked for %v, want the lost bucket", asked)
+	}
+	out := logs.String()
+	for _, want := range []string{"writer_queue_commands=12", "writer_queue_errors=3", "writer_queue_timeouts=2", "writer_queue_max_ms=10400"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("alert line misses %s: %s", want, out)
+		}
+	}
+}
+
+func TestSpanLedgerAlertWithoutAQueueWindowLeavesItOut(t *testing.T) {
+	at := time.Unix(1_800_003_000, 0)
+	repo := &fakeLedgerReader{rows: []model.SpanLedgerRow{
+		{Bucket: 1_800_001_200, ProjectID: 81, Accepted: 100, Processed: 40},
+	}}
+	w, logs := newLedgerWatch(repo, noBacklog, &at)
+
+	at = at.Add(5 * time.Minute)
+	w.Check(context.Background())
+
+	if out := logs.String(); !strings.Contains(out, "lost_spans=60") || strings.Contains(out, "writer_queue") {
+		t.Errorf("alert line = %s, want the loss and no queue fields", out)
+	}
+}

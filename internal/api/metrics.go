@@ -122,6 +122,23 @@ func (m *Metrics) RegisterWorkerCounters(read func() (processed, failed int64)) 
 	)
 }
 
+// RegisterQueueEvents exposes how often each lost-reply path of the writer's
+// queue consumer ran, as writer_queue_events_total{event}. Only the writer
+// consumes the queue. A gap in the span ledger can then be tied to a path that
+// used to leave a warning line in a pod log and nothing after the pod went.
+func (m *Metrics) RegisterQueueEvents(events []string, read func(event string) int64) {
+	if read == nil {
+		return
+	}
+	for _, event := range events {
+		m.registry.MustRegister(prometheus.NewCounterFunc(prometheus.CounterOpts{
+			Name:        "writer_queue_events_total",
+			Help:        "Times the writer's queue consumer hit a path that leaves a batch on the processing list or fails to count it: consume_failed, ack_failed, ledger_refused, reclaim_failed, and the batches and spans a reclaim moved back.",
+			ConstLabels: prometheus.Labels{"event": event},
+		}, func() float64 { return float64(read(event)) }))
+	}
+}
+
 // Handler returns an http.Handler for the /metrics endpoint.
 // If metricsToken is non-empty, Bearer token authentication is required.
 func (m *Metrics) Handler(metricsToken string) http.Handler {
