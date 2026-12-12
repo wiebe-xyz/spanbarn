@@ -3,9 +3,10 @@
 # mount the data volume; this file is separate so that taking it out moves only
 # these three back and leaves the data claim alone.
 #
-# Neither Redis persists anything to a volume. Replacing the pod drops whatever
-# spanbarn-redis-queue still holds, so roll a change to its pod template out at
-# a quiet hour and look at the queue length first.
+# Neither Redis uses a volume claim. spanbarn-redis-queue keeps an append-only
+# file on an emptyDir, which a container restart reloads. Replacing the pod
+# drops whatever it still holds, so roll a change to its pod template out at a
+# quiet hour and look at the queue length first.
 apiVersion: apps/v1
 kind: Deployment
 metadata:

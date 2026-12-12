@@ -18,10 +18,32 @@ spec:
           image: redis:7-alpine
           # noeviction: never silently drop queued spans under memory pressure.
           # The cache Redis (spanbarn-redis) uses allkeys-lru; this one must not.
-          args: ["--maxmemory", "1200mb", "--maxmemory-policy", "noeviction"]
+          #
+          # The append-only file lives on an emptyDir at /data, so a container
+          # restart (a liveness kill, an OOM kill) reloads the queue with at most
+          # one second of pushes missing. Replacing the pod still starts empty.
+          # no-appendfsync-on-rewrite keeps a rewrite from fsyncing in the
+          # foreground while the disk stalls; the RDB snapshot is off so the
+          # disk takes one writer, not two.
+          args:
+            - --maxmemory
+            - 1200mb
+            - --maxmemory-policy
+            - noeviction
+            - --appendonly
+            - "yes"
+            - --appendfsync
+            - everysec
+            - --no-appendfsync-on-rewrite
+            - "yes"
+            - --save
+            - ""
           ports:
             - containerPort: 6379
               name: redis
+          volumeMounts:
+            - name: queue-data
+              mountPath: /data
           resources:
             requests:
               cpu: 25m
@@ -34,6 +56,8 @@ spec:
               command: ["redis-cli", "ping"]
             initialDelaySeconds: 3
             periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
           # TCP check: redis answers PING with a LOADING error while it reads a
           # large dataset, so an exec ping could kill a healthy but slow start.
           livenessProbe:
@@ -43,3 +67,6 @@ spec:
             periodSeconds: 20
             timeoutSeconds: 5
             failureThreshold: 6
+      volumes:
+        - name: queue-data
+          emptyDir: {}
