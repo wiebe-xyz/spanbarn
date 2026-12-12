@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -36,17 +37,30 @@ func newClient() (*Client, error) {
 
 // get performs a raw GET and returns the response body as JSON.
 func (c *Client) get(path string) (json.RawMessage, error) {
-	return c.getRetry(path, false)
+	return c.send(http.MethodGet, path, nil)
 }
 
-func (c *Client) getRetry(path string, retried bool) (json.RawMessage, error) {
+// send performs one request with the configured credentials and returns the
+// response body as JSON. A 401 re-authenticates once and retries.
+func (c *Client) send(method, path string, body []byte) (json.RawMessage, error) {
+	return c.sendRetry(method, path, body, false)
+}
+
+func (c *Client) sendRetry(method, path string, body []byte, retried bool) (json.RawMessage, error) {
 	if !retried {
 		c.refreshIfExpired()
 	}
 
-	req, err := http.NewRequest(http.MethodGet, c.base+path, nil)
+	var reqBody io.Reader
+	if body != nil {
+		reqBody = bytes.NewReader(body)
+	}
+	req, err := http.NewRequest(method, c.base+path, reqBody)
 	if err != nil {
 		return nil, err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
 	c.setAuthHeader(req)
 
@@ -56,20 +70,20 @@ func (c *Client) getRetry(path string, retried bool) (json.RawMessage, error) {
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	respBody, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, fmt.Errorf("read response: %w", err)
 	}
 
 	// Expired credentials? Re-authenticate once and retry.
 	if resp.StatusCode == http.StatusUnauthorized && !retried && c.cfg.APIKey == "" && c.reauthenticate() {
-		return c.getRetry(path, true)
+		return c.sendRetry(method, path, body, true)
 	}
 
 	if resp.StatusCode >= 400 {
-		return nil, httpStatusError(resp.StatusCode, body)
+		return nil, httpStatusError(resp.StatusCode, respBody)
 	}
-	return json.RawMessage(body), nil
+	return json.RawMessage(respBody), nil
 }
 
 // refreshIfExpired proactively refreshes an OIDC access token that is known to

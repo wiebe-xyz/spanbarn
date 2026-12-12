@@ -14,6 +14,7 @@ type routeEnv struct {
 	ingestRL    func(http.Handler) http.Handler
 	apiRL       func(http.Handler) http.Handler
 	sessionAuth func(http.Handler) http.Handler
+	alertAuth   func(http.Handler) http.Handler
 	readAuth    func(http.Handler) http.Handler
 	ingestAuth  func(http.Handler) http.Handler
 	otlpAuth    func(http.Handler) http.Handler
@@ -27,6 +28,7 @@ func (s *Server) registerRoutes() {
 		ingestRL:    RateLimitMiddleware(rl, "ingest"),
 		apiRL:       RateLimitMiddleware(rl, "api"),
 		sessionAuth: SessionMiddleware(s.sessions),
+		alertAuth:   SessionOrOwnerToken(s.sessions, s.oidcClient),
 		readAuth:    s.readAuthMiddleware(),
 	}
 	env.ingestAuth, env.otlpAuth = s.ingestAuthMiddleware()
@@ -261,10 +263,10 @@ func (s *Server) registerManagementRoutes(env *routeEnv) {
 	}
 	apiRL, sessionAuth := env.apiRL, env.sessionAuth
 
-	// Alert endpoints — rate limited + session auth required.
+	// Alert endpoints: rate limited, session auth or an owner-role M2M token.
 	ah := &alertHandlers{svc: service.NewAlertService(s.repo)}
-	s.mux.Handle("/api/v1/alerts", apiRL(sessionAuth(ah)))
-	s.mux.Handle("/api/v1/alerts/", apiRL(sessionAuth(ah)))
+	s.mux.Handle("/api/v1/alerts", apiRL(env.alertAuth(ah)))
+	s.mux.Handle("/api/v1/alerts/", apiRL(env.alertAuth(ah)))
 
 	// SLOs, burn alerts and status — rate limited + session auth required.
 	slh := &sloHandlers{svc: service.NewSLOService(s.repo, slog.Default())}

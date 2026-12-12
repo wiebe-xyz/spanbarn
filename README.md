@@ -229,9 +229,17 @@ sb database                             # aggregated DB query patterns
 sb prompts                              # LLM/prompt samples (and `sb prompts detail --name N`)
 sb metrics names                        # OTLP metric names (and `sb metrics series --name N`)
 
+# Alerts (session login, or an IamBarn M2M client with the owner role in the owner organization)
+sb alerts list --project my-app
+sb alerts create --project my-app --metric db.sql.connection.wait --agg rate \
+  --threshold 0 --for 10 --label db.pool=rw          # fires when the series stay over for 10 minutes
+sb alerts delete --project my-app <alert id>        # refuses an id of another project
+
 # Interactive explorer (errors first; press 'a' to toggle all, enter to drill in)
 sb tui
 ```
+
+An M2M token reads every route a read key reads (role owner, organization_admin or operator in the owner organization) and changes alerts only with the `owner` role; each change logs the client id. A metric alert has no name and no group-by, so watch one value of a label per alert (`--label db.pool=rw`).
 
 Config lives at `~/.config/spanbarn/cli.json` (override with `SB_CONFIG`). The
 per-directory `.spanbarn.json` (`{"project":"slug"}`) is discovered by walking

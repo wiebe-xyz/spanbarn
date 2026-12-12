@@ -23,6 +23,7 @@ var commandTable = map[string]func(args []string) error{
 	"trace":       cmdTrace,
 	"logs":        cmdLogs,
 	"metrics":     cmdMetrics,
+	"alerts":      cmdAlerts,
 	"prompts":     cmdPrompts,
 	"span-ledger": cmdSpanLedger,
 	"deps":        cmdDeps,
@@ -91,6 +92,7 @@ Telemetry (JSON by default; add --output table for a table):
   services      Per-service error rate and latency percentiles
   operations    Operations of one service; --per OP adds spans per span of OP
   metrics       OTLP metrics: 'metrics names' | 'metrics series --name N'
+  alerts        Manage alerts: 'alerts list' | 'alerts create ...' | 'alerts delete ID' (session or owner-role M2M login)
   prompts       LLM/prompt samples: 'prompts' | 'prompts detail --name N'
   span-ledger   Spans per project and 5-minute bucket: accepted, each exit, lost before storage
   deps          Service dependency graph
@@ -109,6 +111,7 @@ Examples:
   sb login --url https://spanbarn.example.com --client-id ID --client-secret SECRET  # M2M
   sb login --url https://spanbarn.example.com --username admin  # prompts for password
   sb init --project my-app
+  sb alerts create --project my-app --metric db.sql.connection.wait --agg rate --threshold 0 --for 10 --label db.pool=rw
   sb flows --errors
   sb traces --errors --service api --limit 20
   sb trace 7f3c... | jq '.spans[] | select(.status=="error")'

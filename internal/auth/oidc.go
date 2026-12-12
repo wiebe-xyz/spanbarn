@@ -483,6 +483,7 @@ type OIDCClaims struct {
 	Roles             []string `json:"roles"`
 	TokenUse          string   `json:"token_use"` // "access_token" for resource-server validation
 	ClientName        string   `json:"client_name"`
+	ClientID          string   `json:"client_id"` // M2M access tokens: the imc_ client that holds the token
 }
 
 // PreferredName returns the best human-readable identifier from the claims.
