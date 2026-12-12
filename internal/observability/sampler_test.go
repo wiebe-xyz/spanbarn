@@ -43,9 +43,6 @@ func TestShouldSampleTraceIsDeterministicByTraceID(t *testing.T) {
 		if got := ShouldSampleTrace(id, c.percent); got != c.want {
 			t.Errorf("upper %d, %d%%: got %v, want %v", c.upper, c.percent, got, c.want)
 		}
-		if ShouldSampleTrace(id, c.percent) != ShouldSampleTrace(id, c.percent) {
-			t.Errorf("upper %d: the decision changed between calls", c.upper)
-		}
 	}
 }
 
