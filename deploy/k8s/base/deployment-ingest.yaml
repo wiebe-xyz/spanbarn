@@ -68,6 +68,9 @@ spec:
                   name: spanbarn-config
                   key: SPANBARN_TRACE_BUFFER_TTL_SECONDS
                   optional: true
+            # The spool is the WAL for batches the forwarder has not yet
+            # published. It sits on an emptyDir so a container restart (an OOM
+            # kill, a liveness kill) keeps it; a SIGTERM drains it as before.
             - name: SPANBARN_SPOOL_DIR
               value: "/tmp/spool"
             - name: SPANBARN_DB_PATH
@@ -84,6 +87,8 @@ spec:
             - name: spanbarn-data
               mountPath: /var/lib/spanbarn
               readOnly: true
+            - name: spool
+              mountPath: /tmp/spool
           resources:
             requests:
               cpu: 50m
@@ -97,6 +102,7 @@ spec:
               port: 8080
             initialDelaySeconds: 5
             periodSeconds: 20
+            timeoutSeconds: 5
             failureThreshold: 3
           readinessProbe:
             httpGet:
@@ -104,8 +110,11 @@ spec:
               port: 8080
             initialDelaySeconds: 3
             periodSeconds: 10
+            timeoutSeconds: 5
             failureThreshold: 3
       volumes:
         - name: spanbarn-data
           persistentVolumeClaim:
             claimName: spanbarn-data
+        - name: spool
+          emptyDir: {}

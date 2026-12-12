@@ -122,6 +122,7 @@ func runReaderMode(cfg config.Config, logger *slog.Logger) error {
 		return float64(eventSpool.Undecodable())
 	})
 	registerQueueDepthGauges(readerCtx, readerSelfRec, writeQueue)
+	startQueueStallWatch(readerCtx, &wg, cfg, readerSelfRec, writeQueue, logger)
 	registerTraceBufferGauges(readerSelfRec, traceBuffer)
 	registerMemoryGauges(readerSelfRec)
 	apiServer.SetSelfMetricsRecorder(readerSelfRec)

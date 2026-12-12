@@ -14,10 +14,14 @@ import (
 	"github.com/wiebe-xyz/spanbarn/internal/model"
 )
 
+// fastRetry keeps the go-redis defaults for tests that talk to a dead server.
+// Production uses the stall policy of tuneOptions, which takes seconds to give up.
+const fastRetry = "?max_retries=3&min_retry_backoff=8ms&max_retry_backoff=512ms"
+
 func newTestQueue(t *testing.T) (*RedisQueue, *miniredis.Miniredis) {
 	t.Helper()
 	mr := miniredis.RunT(t)
-	q, err := NewRedisQueueWithRetry(context.Background(), "redis://"+mr.Addr())
+	q, err := NewRedisQueueWithRetry(context.Background(), "redis://"+mr.Addr()+fastRetry)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -303,6 +303,8 @@ project automatically.
 | `SPANBARN_ENVIRONMENT` | | Deployment environment tag (e.g. `production`) |
 | `SPANBARN_MODE` | `standalone` | `standalone`: one process does everything. `writer` and `reader`: the split used in the k8s deploy, joined by a Redis write queue. `ingest`: legacy forwarder to a writer over HTTP. See [Architecture](#architecture) |
 | `SPANBARN_REDIS_QUEUE_URL` | | Redis used as the write queue (required for `writer` and `reader`; separate from `SPANBARN_REDIS_URL`) |
+| `SPANBARN_QUEUE_STALL_MS` | `5000` | A queue Redis round trip slower than this within an hour files one ERROR (one per hour per pod); below it the client only counts |
+| `SPANBARN_QUEUE_STALL_TIMEOUTS_PER_HOUR` | `10` | More queue timeouts than this within an hour file one ERROR (same cap) |
 | `SPANBARN_WRITER_URL` | | Writer pod URL (required when `SPANBARN_MODE=ingest`) |
 | `SPANBARN_ADMIN_PASSWORD_BCRYPT` | | Pre-hashed bcrypt password for the admin user |
 | `SPANBARN_REDIS_URL` | | Redis URL for distributed rate limiting and caching |
