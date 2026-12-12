@@ -217,3 +217,34 @@ func TestBugBarnClient_ShutdownWithoutEvents(t *testing.T) {
 		t.Fatal("shutdown timed out")
 	}
 }
+
+// Attributes added with With reach BugBarn on an ERROR, so a logger derived per
+// component keeps its context in the event.
+func TestBugBarnHandler_WithAttrsReachesTheEvent(t *testing.T) {
+	var mu sync.Mutex
+	var received []bugbarnEvent
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var ev bugbarnEvent
+		if err := json.Unmarshal(body, &ev); err == nil {
+			mu.Lock()
+			received = append(received, ev)
+			mu.Unlock()
+		}
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer srv.Close()
+	client := NewBugBarnClient(BugBarnConfig{Endpoint: srv.URL, APIKey: "k", Project: "spanbarn"})
+
+	var buf bytes.Buffer
+	base := NewBugBarnHandler(slog.NewJSONHandler(&buf, nil), client)
+	logger := slog.New(base).With("component", "writer").WithGroup("req")
+	logger.Error("failed", "id", 7)
+	client.Shutdown()
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(received) != 1 || received[0].Attributes["component"] != "writer" {
+		t.Fatalf("events %+v", received)
+	}
+}

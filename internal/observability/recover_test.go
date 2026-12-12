@@ -45,3 +45,25 @@ func TestClientCountsDroppedEvents(t *testing.T) {
 		t.Fatalf("expected 1 dropped event, got %d", c.Dropped())
 	}
 }
+
+func TestRecoverAndReportSwallowsAPanicUnlessAskedToRepanic(t *testing.T) {
+	func() {
+		defer RecoverAndReport("test", false)
+		panic("boom")
+	}()
+
+	var got any
+	func() {
+		defer func() { got = recover() }()
+		func() {
+			defer RecoverAndReport("test", true)
+			panic("boom again")
+		}()
+	}()
+	if got != "boom again" {
+		t.Fatalf("repanic delivered %v", got)
+	}
+
+	// No panic: nothing to report.
+	func() { defer RecoverAndReport("test", true) }()
+}
