@@ -1,5 +1,1 @@
 internal/bugbarntest	Excluded: test-support recorder imported only from _test files; the tests that use it exercise it.
-internal/cache	Needs tests: 225 lines of Redis-backed stale-while-revalidate cache that only internal/service reaches; envelope, stale and Close paths have no direct test.
-internal/calcresolve	Needs tests: 37 lines that turn calculated fields into a filter resolver; reachable from one table test.
-internal/livetail	Needs tests: the broadcaster drops events when a subscriber buffer is full; no test pins that.
-internal/model	Needs tests: record types plus SpanLedgerBucket, a function with arithmetic that no test pins.
