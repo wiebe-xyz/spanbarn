@@ -79,6 +79,55 @@ check "update leaves other keys alone" "15" "$(qg_threshold COMPLEXITY)"
 qg_set_threshold BRAND_NEW_KEY 7
 check "update appends an unknown key" "7" "$(qg_threshold BRAND_NEW_KEY)"
 
+# --- package coverage: parsing go test output --------------------------------
+GOOUT='ok  	github.com/wiebe-xyz/spanbarn/internal/api	16.150s	coverage: 72.1% of statements
+ok  	github.com/wiebe-xyz/spanbarn/internal/auth	(cached)	coverage: 80.4% of statements
+ok  	github.com/wiebe-xyz/spanbarn/deploy/k8s	0.197s	coverage: [no statements]
+	github.com/wiebe-xyz/spanbarn/internal/cache		coverage: 0.0% of statements
+?   	github.com/wiebe-xyz/spanbarn/internal/livetail	[no test files]'
+check "package keys are upper-cased path with underscores" "COVERAGE_PKG_INTERNAL_API" "$(qg_pkg_key github.com/wiebe-xyz/spanbarn/internal/api)"
+check "a relative path gives the same key" "COVERAGE_PKG_CMD_SB" "$(qg_pkg_key ./cmd/sb)"
+check "a dash becomes an underscore" "COVERAGE_PKG_INTERNAL_MY_PKG" "$(qg_pkg_key internal/my-pkg)"
+check "go test output parses to one row per package" \
+  "github.com/wiebe-xyz/spanbarn/internal/api 72.1|github.com/wiebe-xyz/spanbarn/internal/auth 80.4|github.com/wiebe-xyz/spanbarn/deploy/k8s nostmt|github.com/wiebe-xyz/spanbarn/internal/cache none|github.com/wiebe-xyz/spanbarn/internal/livetail none" \
+  "$(printf '%s\n' "$GOOUT" | qg_pkg_coverage | tr '\n' '|' | sed 's/|$//')"
+
+# Every package in the module maps to its own key, so no two share a floor.
+dups=$(cd "$REPO_ROOT" && go list ./... | while read -r p; do qg_pkg_key "$p"; echo; done | sort | uniq -d)
+check "no two packages share a floor key" "" "$dups"
+
+# --- package coverage: the four ratchet cases per package ---------------------
+cat > "$TMP/pkg.conf" <<'CONF'
+COVERAGE_PKG_INTERNAL_API=70.0
+COVERAGE_PKG_INTERNAL_AUTH=78.0
+COVERAGE_PKG_INTERNAL_GONE=50.0
+CONF
+printf 'internal/cache\tNeeds tests: reason\n' > "$TMP/untested.txt"
+QG_THRESHOLDS_FILE="$TMP/pkg.conf"
+findings() { printf '%s\n' "$1" | qg_pkg_findings "$TMP/untested.txt" 5.0; }
+M=github.com/wiebe-xyz/spanbarn
+clean=$(findings "$M/internal/api 72.1
+$M/internal/auth 80.4
+$M/internal/cache none
+$M/deploy/k8s nostmt
+$M/internal/gone 60.0")
+check "clean tree: only the orphan floor is left, nothing fails" "0" "$(printf '%s\n' "$clean" | grep -c '^FAIL')"
+check "clean tree counts the packages with tests" "CHECKED 3" "$(printf '%s\n' "$clean" | grep '^CHECKED')"
+check "a package under its floor fails" "1" "$(findings "$M/internal/api 69.9" | grep -c '^FAIL internal/api')"
+check "a package on its floor passes" "0" "$(findings "$M/internal/api 70.0" | grep -c '^FAIL')"
+check "a package past the stale margin is stale" "1" "$(findings "$M/internal/api 75.1" | grep -c '^STALE internal/api')"
+check "a package with tests and no floor fails" "1" "$(findings "$M/internal/new 80.0" | grep -c '^FAIL internal/new no floor')"
+check "a package with no tests and no verdict fails" "1" "$(findings "$M/internal/bare none" | grep -c '^FAIL internal/bare')"
+check "a listed package without tests passes" "0" "$(findings "$M/internal/cache none" | grep -c '^FAIL')"
+check "a listed package that gained tests is stale" "1" "$(findings "$M/internal/cache 40.0" | grep -c '^STALE internal/cache')"
+check "a floor for a package with no code is stale" "1" "$(findings "$M/internal/api 72.0" | grep -c '^STALE COVERAGE_PKG_INTERNAL_GONE')"
+
+# --- the repo-wide total counts each block once --------------------------------
+printf 'mode: set\nx/a.go:1.1,2.2 10 1\nx/b.go:1.1,2.2 10 0\nx/migrations/m.go:1.1,2.2 50 0\n' > "$TMP/p1.prof"
+printf 'mode: set\nx/b.go:1.1,2.2 10 1\nx/c.go:1.1,2.2 20 0\n' > "$TMP/p2.prof"
+check "total: a block run in any profile counts, migrations are left out" "50.0" "$(qg_block_total "$TMP/p1.prof" "$TMP/p2.prof")"
+QG_THRESHOLDS_FILE="$TMP/thresholds.conf"
+
 # --- the real gate refuses an environment override --------------------------
 # The adversarial case this whole file exists for: before the thresholds moved
 # into a committed file, `COMPLEXITY=99 make quality-gate` passed silently.
