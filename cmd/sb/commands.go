@@ -20,6 +20,19 @@ func addTimeFlags(fs *flag.FlagSet) (from, to *string) {
 	return from, to
 }
 
+// addEnvironmentFlag registers --environment. A merged project keeps every
+// environment of a product, and a read without the parameter mixes them.
+func addEnvironmentFlag(fs *flag.FlagSet) *string {
+	return fs.String("environment", "", "only this environment (production, staging, ...), or all; default: every environment of the project")
+}
+
+// applyEnvironment sets the environment parameter when the flag was given.
+func applyEnvironment(params url.Values, environment string) {
+	if environment != "" {
+		params.Set("environment", environment)
+	}
+}
+
 // applyTimeRange sets from/to on params, defaulting to the last hour.
 func applyTimeRange(params url.Values, from, to string) {
 	if from != "" {

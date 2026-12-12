@@ -57,6 +57,7 @@ func cmdOperations(args []string) error {
 	from, to := addTimeFlags(fs)
 	service := fs.String("service", "", "service name (required)")
 	kind := fs.String("kind", "", "only spans of this kind (server, client, internal, ...)")
+	environment := addEnvironmentFlag(fs)
 	per := fs.String("per", "", "add perUnit: span count divided by the span count of this operation")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -70,6 +71,7 @@ func cmdOperations(args []string) error {
 	}
 	params := url.Values{}
 	applyTimeRange(params, *from, *to)
+	applyEnvironment(params, *environment)
 	if *kind != "" {
 		params.Set("kind", *kind)
 	}

@@ -90,7 +90,7 @@ Telemetry (JSON by default; add --output table for a table):
   trace <id>    Full span tree for one trace
   logs          Query logs (--trace-id, --severity, --search, ...)
   services      Per-service error rate and latency percentiles
-  operations    Operations of one service; --per OP adds spans per span of OP
+  operations    Operations of one service; --per OP adds spans per span of OP, --environment NAME limits it
   metrics       OTLP metrics: 'metrics names' | 'metrics series --name N'
   alerts        Manage alerts: 'alerts list' | 'alerts create ...' | 'alerts delete ID' (session or owner-role M2M login)
   prompts       LLM/prompt samples: 'prompts' | 'prompts detail --name N'
