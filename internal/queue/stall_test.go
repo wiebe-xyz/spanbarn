@@ -56,7 +56,7 @@ func TestRecentSumsTheWindowsOfTheLastHour(t *testing.T) {
 	clock = time.Date(2026, 12, 12, 4, 20, 0, 0, time.UTC)
 	run(h, &clock, "lpush", 2*time.Second, nil)
 	run(h, &clock, "lpush", time.Millisecond, errors.New("LOADING"))
-	clock = time.Date(2026, 12, 12, 2, 0, 0, 0, time.UTC) // two hours before, outside
+	clock = time.Date(2026, 12, 12, 3, 0, 0, 0, time.UTC) // 90 minutes before, outside
 	run(h, &clock, "lpush", 30*time.Second, timeout)
 
 	now := time.Date(2026, 12, 12, 4, 30, 0, 0, time.UTC)
@@ -68,8 +68,10 @@ func TestRecentSumsTheWindowsOfTheLastHour(t *testing.T) {
 	if got := q.Recent(now, 5*time.Minute); got != (WindowStats{}) {
 		t.Errorf("Recent(5m) at 04:30 = %+v, want empty", got)
 	}
-	if got := q.Recent(now.Add(-time.Hour), time.Hour); got.Timeouts != 1 || got.MaxMs != 9000 {
-		t.Errorf("Recent at 03:30 = %+v, want the 04:00 window left out", got)
+	// An hour earlier, the 04:00 and 04:20 windows are still to come.
+	want = WindowStats{Commands: 1, Errors: 1, Timeouts: 1, MaxMs: 30000}
+	if got := q.Recent(now.Add(-time.Hour), time.Hour); got != want {
+		t.Errorf("Recent at 03:30 = %+v, want %+v", got, want)
 	}
 }
 
