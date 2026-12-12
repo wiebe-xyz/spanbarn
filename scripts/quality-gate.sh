@@ -16,7 +16,9 @@
 # Refresh with `make quality-gate-update`.
 #
 # Metrics:
-#   1. Coverage    — service & repository packages, plus a per-file floor.
+#   1. Coverage    — service & repository packages, plus a per-file floor, a
+#                    floor for every other package with tests, a list of the
+#                    packages without tests, and a repo-wide total floor.
 #   2. Cyclomatic  — count of functions over COMPLEXITY.
 #   3. File length — count of large files, plus a hard per-file cap.
 #   4. Duplication — count of duplicate clone groups.
@@ -51,12 +53,17 @@ THRESHOLD_KEYS=(
   WEB_FILELEN_MAX_COUNT WEB_CYCLO_MAX_COUNT WEB_MIN_FILES
   PY_FILELEN_MAX_COUNT PY_CYCLO_MAX_COUNT PY_MIN_FILES RUFF_VERSION
 )
+# One coverage floor per package outside service and repository lives in the
+# thresholds file as COVERAGE_PKG_<PATH>; the guard covers those names too.
+while IFS= read -r key; do THRESHOLD_KEYS+=("$key"); done < <(grep -oE '^COVERAGE_PKG_[A-Z0-9_]+' "$QG_THRESHOLDS_FILE" || true)
+THRESHOLD_KEYS+=(COVERAGE_TOTAL_MIN)
 qg_guard_env "${THRESHOLD_KEYS[@]}"
 
 COVERAGE_SERVICE_MIN=$(qg_threshold COVERAGE_SERVICE_MIN)
 COVERAGE_REPOSITORY_MIN=$(qg_threshold COVERAGE_REPOSITORY_MIN)
 MIN_FILE_COVERAGE=$(qg_threshold MIN_FILE_COVERAGE)
 COVERAGE_STALE_MARGIN=$(qg_threshold COVERAGE_STALE_MARGIN)
+COVERAGE_TOTAL_MIN=$(qg_threshold COVERAGE_TOTAL_MIN)
 COMPLEXITY=$(qg_threshold COMPLEXITY)
 CYCLO_MAX_COUNT=$(qg_threshold CYCLO_MAX_COUNT)
 FILE_LINES=$(qg_threshold FILE_LINES)
@@ -103,7 +110,8 @@ echo "== quality gate =="
 # root package held before the engine moved out.
 cover_profile=$(mktemp)
 repo_profile=$(mktemp)
-trap 'rm -f "$cover_profile" "$repo_profile"' EXIT
+other_profile=$(mktemp)
+trap 'rm -f "$cover_profile" "$repo_profile" "$other_profile"' EXIT
 # A failing test fails the gate and prints the go test output.
 if ! cov_out=$(go test -cover -coverprofile="$cover_profile" ./internal/service/... 2>&1); then
   echo "service tests failed:"; printf '%s\n' "$cov_out" | grep -vE 'goose| OK +[0-9]{3}_' | tail -80; exit 1
@@ -175,6 +183,37 @@ case "$(qg_cmp_pct "$min_file_cov" "$MIN_FILE_COVERAGE" "$COVERAGE_STALE_MARGIN"
     printf '%s\n' "$per_file" | awk -v min="$MIN_FILE_COVERAGE" '$1+0 <= min+0 {print "      " $0}'
     ;;
   stale) is_stale "$floor_label" ;;
+esac
+
+# --- 1b. Every other package: a floor each, a verdict for the untested, a total
+# internal/service and internal/repository are gated above. Every other package
+# with tests carries its own floor (COVERAGE_PKG_<PATH> in the thresholds file),
+# measured by its own tests. A package without tests must be named in
+# scripts/coverage-untested.txt with a verdict, so a new package cannot slip in
+# unmeasured. A listed package that gained tests and a floor for a package that
+# is gone are stale. The repo-wide total is taken over every profile.
+other_pkgs=$(go list ./... | grep -v '/internal/service$' | grep -v '/internal/repository')
+# shellcheck disable=SC2086
+if ! other_out=$(go test -cover -coverprofile="$other_profile" $other_pkgs 2>&1); then
+  echo "package tests failed:"; printf '%s\n' "$other_out" | grep -vE 'goose| OK +[0-9]{3}_' | tail -80; exit 1
+fi
+pkg_findings=$(printf '%s\n' "$other_out" | qg_pkg_coverage | qg_pkg_findings "$SCRIPT_DIR/coverage-untested.txt" "$COVERAGE_STALE_MARGIN")
+pkg_checked=$(printf '%s\n' "$pkg_findings" | awk '$1 == "CHECKED" {print $2}')
+pkg_fail=$(printf '%s\n' "$pkg_findings" | grep -c '^FAIL ' || true)
+pkg_stale=$(printf '%s\n' "$pkg_findings" | grep -c '^STALE ' || true)
+label="package floors: ${pkg_checked:-0} checked, $pkg_fail fail, $pkg_stale stale"
+if [ "$pkg_fail" -gt 0 ]; then regressed "$label"
+elif [ "$pkg_stale" -gt 0 ]; then is_stale "$label"
+else note "$label" "OK"; fi
+printf '%s\n' "$pkg_findings" | grep -E '^(FAIL|STALE) ' | sed 's/^/    /' || true
+
+total_cov=$(qg_block_total "$cover_profile" "$other_profile")
+: "${total_cov:=0}"
+label=$(printf 'coverage total:      %s%% (min %s%%)' "$total_cov" "$COVERAGE_TOTAL_MIN")
+case "$(qg_cmp_pct "$total_cov" "$COVERAGE_TOTAL_MIN" "$COVERAGE_STALE_MARGIN")" in
+  ok)    note "$label" "OK" ;;
+  under) regressed "$label" ;;
+  stale) is_stale "$label" ;;
 esac
 
 # --- 2. Cyclomatic complexity (production code only) ------------------------

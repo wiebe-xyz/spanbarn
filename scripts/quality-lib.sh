@@ -93,3 +93,112 @@ qg_set_threshold() {
   ' "$QG_THRESHOLDS_FILE" > "$tmp"
   mv "$tmp" "$QG_THRESHOLDS_FILE"
 }
+
+# qg_has_threshold KEY — succeed when KEY is in QG_THRESHOLDS_FILE. Unlike
+# qg_threshold it never exits, so a missing per-package floor can be reported
+# as a gate finding instead of a crash.
+qg_has_threshold() {
+  awk -F= -v k="$1" '
+    /^[[:space:]]*#/ { next }
+    $1 == k { found = 1; exit }
+    END { exit !found }
+  ' "$QG_THRESHOLDS_FILE"
+}
+
+# qg_pkg_key PACKAGE — the threshold name holding a package's coverage floor.
+# PACKAGE is an import path or a repo-relative path; the module prefix and a
+# leading ./ go, the rest is upper-cased with / and - as underscores:
+# github.com/wiebe-xyz/spanbarn/internal/api -> COVERAGE_PKG_INTERNAL_API.
+qg_pkg_key() {
+  printf 'COVERAGE_PKG_%s' "$(printf '%s' "$1" \
+    | sed -e 's#^github.com/wiebe-xyz/spanbarn/##' -e 's#^\./##' \
+    | tr 'a-z/-' 'A-Z__')"
+}
+
+# qg_pkg_coverage — read `go test -cover` output on stdin and print one line
+# per package: "IMPORTPATH PCT" when it has tests, "IMPORTPATH none" when it has
+# no test files, "IMPORTPATH nostmt" when it has no statements to cover.
+qg_pkg_coverage() {
+  awk '
+    $1 == "ok" && /coverage:/ {
+      if ($0 ~ /no statements/) { print $2, "nostmt"; next }
+      for (i = 1; i <= NF; i++) if ($i == "coverage:") { sub(/%/, "", $(i + 1)); print $2, $(i + 1) }
+      next
+    }
+    $1 ~ /^github\.com\// && /coverage:/ { print $1, "none"; next }
+    $1 == "?" && /no test files/ { print $2, "none" }
+  '
+}
+
+# qg_block_total PROFILE... — percent of statements covered across Go cover
+# profiles, migration DDL excluded. With -coverpkg a block can appear in several
+# profiles; each block counts once and is covered if any line ran it.
+qg_block_total() {
+  awk '
+    FNR == 1 { next }
+    {
+      split($1, a, ":");
+      if (index(a[1], "/migrations/") > 0) next;
+      stmts[$1] = $2; if ($3 > 0) hit[$1] = 1;
+    }
+    END {
+      for (b in stmts) { total += stmts[b]; if (b in hit) covered += stmts[b] }
+      if (total > 0) printf "%.1f", 100 * covered / total
+    }' "$@"
+}
+
+# qg_pkg_findings UNTESTED_FILE MARGIN — read the rows qg_pkg_coverage prints on
+# stdin and print one line per finding, "FAIL|STALE PACKAGE message", then a
+# last line "CHECKED N" counting the packages with tests.
+#
+#   - a package with tests and no floor, or under its floor     -> FAIL
+#   - a package with no tests and no verdict in UNTESTED_FILE   -> FAIL
+#   - a floor more than MARGIN under the measurement            -> STALE
+#   - a listed package that has tests now                       -> STALE
+#   - a floor for a package with no tests or no code            -> STALE
+#
+# UNTESTED_FILE holds one "path<TAB>verdict" line per package without tests.
+qg_pkg_findings() {
+  local untested=$1 margin=$2 rows pkg pct rel key floor checked=0 listed
+  rows=$(cat)
+  while read -r pkg pct; do
+    [ -n "$pkg" ] || continue
+    rel=${pkg#github.com/wiebe-xyz/spanbarn/}
+    listed=0
+    if [ -f "$untested" ] && grep -q "^$rel	" "$untested"; then listed=1; fi
+    case "$pct" in
+      nostmt) continue ;;
+      none)
+        if [ "$listed" -eq 0 ]; then
+          echo "FAIL $rel no tests and no verdict in scripts/coverage-untested.txt"
+        fi
+        continue ;;
+    esac
+    checked=$((checked + 1))
+    key=$(qg_pkg_key "$pkg")
+    if [ "$listed" -eq 1 ]; then
+      echo "STALE $rel has tests now ($pct%): drop it from scripts/coverage-untested.txt and add $key"
+      continue
+    fi
+    if ! qg_has_threshold "$key"; then
+      echo "FAIL $rel no floor ($pct% measured): add $key to the thresholds file"
+      continue
+    fi
+    floor=$(qg_threshold "$key")
+    case "$(qg_cmp_pct "$pct" "$floor" "$margin")" in
+      under) echo "FAIL $rel $pct% is under its floor of $floor%" ;;
+      stale) echo "STALE $rel $pct% is more than $margin points over its floor of $floor%: raise $key" ;;
+    esac
+  done <<< "$rows"
+  for key in $(grep -oE '^COVERAGE_PKG_[A-Z0-9_]+' "$QG_THRESHOLDS_FILE" || true); do
+    listed=0
+    while read -r pkg pct; do
+      [ -n "$pkg" ] || continue
+      if [ "$(qg_pkg_key "$pkg")" = "$key" ] && [ "$pct" != none ] && [ "$pct" != nostmt ]; then listed=1; fi
+    done <<< "$rows"
+    if [ "$listed" -eq 0 ]; then
+      echo "STALE $key is a floor for a package with no tests or no code: delete it"
+    fi
+  done
+  echo "CHECKED $checked"
+}
