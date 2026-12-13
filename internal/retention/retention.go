@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/wiebe-xyz/spanbarn/internal/repository"
@@ -205,89 +204,6 @@ func newCycleCutoffs(now time.Time, cfg Config) cycleCutoffs {
 		logs:        now.Add(-time.Duration(cfg.LogRetentionHours) * time.Hour),
 		errorLogs:   now.Add(-time.Duration(cfg.ErrorLogRetentionDays) * 24 * time.Hour),
 		prompts:     now.Add(-time.Duration(cfg.PromptRetentionDays) * 24 * time.Hour),
-	}
-}
-
-// cycleStats counts what one retention cycle did.
-type cycleStats struct {
-	errorsSampled         int64
-	slowSamplesSkipped    int64
-	spansDeleted          int64
-	boringDeleted         int64
-	errorSamplesDeleted   int64
-	exemplarsPruned       int64
-	aggregatesDeleted     int64
-	metricsDeleted        int64
-	rollupRowsDeleted     int64
-	spanRollupRowsDeleted int64
-	rollupBacklogRemains  bool
-	logsDeleted           int64
-	shardsRetired         int
-	shardsDeleted         int
-	shardRowsTrimmed      int64
-	promptsDeleted        int64
-	promptBacklogRemains  bool
-	e2eUsersDeleted       int64
-	webSessionsDeleted    int64
-	spanLedgerDeleted     int64
-	projectTracesEvicted  int64
-	projectLogsDeleted    int64
-	backlogRemains        bool
-}
-
-func (c *cycleStats) attributes() []attribute.KeyValue {
-	return []attribute.KeyValue{
-		attribute.Int64("errors_sampled", c.errorsSampled),
-		attribute.Int64("slow_samples_skipped", c.slowSamplesSkipped),
-		attribute.Int64("spans_deleted", c.spansDeleted),
-		attribute.Int64("boring_deleted", c.boringDeleted),
-		attribute.Int64("error_samples_deleted", c.errorSamplesDeleted),
-		attribute.Int64("error_exemplars_pruned", c.exemplarsPruned),
-		attribute.Int64("aggregates_deleted", c.aggregatesDeleted),
-		attribute.Int64("metrics_deleted", c.metricsDeleted),
-		attribute.Int64("rollup_rows_deleted", c.rollupRowsDeleted),
-		attribute.Int64("span_rollup_rows_deleted", c.spanRollupRowsDeleted),
-		attribute.Bool("rollup_backlog_remains", c.rollupBacklogRemains),
-		attribute.Int64("logs_deleted", c.logsDeleted),
-		attribute.Int("shards_retired", c.shardsRetired),
-		attribute.Int("shards_deleted", c.shardsDeleted),
-		attribute.Int64("shard_rows_trimmed", c.shardRowsTrimmed),
-		attribute.Int64("prompts_deleted", c.promptsDeleted),
-		attribute.Bool("prompt_backlog_remains", c.promptBacklogRemains),
-		attribute.Int64("e2e_users_deleted", c.e2eUsersDeleted),
-		attribute.Int64("web_sessions_deleted", c.webSessionsDeleted),
-		attribute.Int64("span_ledger_deleted", c.spanLedgerDeleted),
-		attribute.Int64("project_traces_evicted", c.projectTracesEvicted),
-		attribute.Int64("project_logs_deleted", c.projectLogsDeleted),
-		attribute.Bool("backlog_remains", c.backlogRemains),
-	}
-}
-
-func (c *cycleStats) logArgs() []any {
-	return []any{
-		"errors_sampled", c.errorsSampled,
-		"slow_samples_skipped", c.slowSamplesSkipped,
-		"spans_deleted", c.spansDeleted,
-		"boring_deleted", c.boringDeleted,
-		"error_samples_deleted", c.errorSamplesDeleted,
-		"error_exemplars_pruned", c.exemplarsPruned,
-		"aggregates_deleted", c.aggregatesDeleted,
-		"metrics_deleted", c.metricsDeleted,
-		"rollup_rows_deleted", c.rollupRowsDeleted,
-		"span_rollup_rows_deleted", c.spanRollupRowsDeleted,
-		"rollup_backlog_remains", c.rollupBacklogRemains,
-		"logs_deleted", c.logsDeleted,
-		"shards_retired", c.shardsRetired,
-		"shards_deleted", c.shardsDeleted,
-		"shard_rows_trimmed", c.shardRowsTrimmed,
-		"prompts_deleted", c.promptsDeleted,
-		"prompt_backlog_remains", c.promptBacklogRemains,
-		"e2e_users_deleted", c.e2eUsersDeleted,
-		"web_sessions_deleted", c.webSessionsDeleted,
-		"span_ledger_deleted", c.spanLedgerDeleted,
-		"project_traces_evicted", c.projectTracesEvicted,
-		"project_logs_deleted", c.projectLogsDeleted,
-		"backlog_remains", c.backlogRemains,
 	}
 }
 
