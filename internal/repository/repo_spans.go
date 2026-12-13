@@ -116,7 +116,7 @@ func (r *Repository) QuerySpans(f SpanFilter) ([]Span, error) {
 		return nil, err
 	}
 
-	q := "SELECT id, project_id, trace_id, span_id, COALESCE(parent_span_id,''), name, service, resource, kind, status, start_time_us, duration_us, attributes, events, ingested_at, COALESCE(sample_weight, 0) FROM spans"
+	q := "SELECT " + spanColumns + " FROM spans"
 	if len(where) > 0 {
 		q += " WHERE " + strings.Join(where, " AND ")
 	}
@@ -136,7 +136,7 @@ func (r *Repository) QuerySpans(f SpanFilter) ([]Span, error) {
 
 func (r *Repository) GetTraceByID(traceID string) ([]Span, error) {
 	return r.scanSpans(
-		"SELECT id, project_id, trace_id, span_id, COALESCE(parent_span_id,''), name, service, resource, kind, status, start_time_us, duration_us, attributes, events, ingested_at, COALESCE(sample_weight, 0) FROM spans WHERE trace_id = ? ORDER BY start_time_us",
+		"SELECT "+spanColumns+" FROM spans WHERE trace_id = ? ORDER BY start_time_us",
 		traceID,
 	)
 }
@@ -152,7 +152,7 @@ func (r *Repository) GetSpansBySpanIDs(spanIDs []string) ([]Span, error) {
 		args[i] = id
 	}
 	return r.scanSpans(
-		"SELECT id, project_id, trace_id, span_id, COALESCE(parent_span_id,''), name, service, resource, kind, status, start_time_us, duration_us, attributes, events, ingested_at, COALESCE(sample_weight, 0) FROM spans WHERE span_id IN ("+strings.Join(placeholders, ",")+")",
+		"SELECT "+spanColumns+" FROM spans WHERE span_id IN ("+strings.Join(placeholders, ",")+")",
 		args...,
 	)
 }
@@ -287,7 +287,7 @@ func (r *Repository) GetSpansForAggregation(cutoff time.Time, limit int) ([]Span
 	ctx, cancel := r.queryContext()
 	defer cancel()
 	rows, err := r.db.QueryContext(ctx,
-		"SELECT id, project_id, trace_id, span_id, COALESCE(parent_span_id,''), name, service, resource, kind, status, start_time_us, duration_us, attributes, events, ingested_at, durable, COALESCE(sample_weight, 0) FROM spans WHERE ingested_at <= ? ORDER BY ingested_at LIMIT ?",
+		"SELECT "+spanColumns+", durable FROM spans WHERE ingested_at <= ? ORDER BY ingested_at LIMIT ?",
 		cutoff, limit,
 	)
 	if err != nil {
@@ -297,11 +297,7 @@ func (r *Repository) GetSpansForAggregation(cutoff time.Time, limit int) ([]Span
 	var out []Span
 	for rows.Next() {
 		var s Span
-		if err := rows.Scan(
-			&s.ID, &s.ProjectID, &s.TraceID, &s.SpanID, &s.ParentSpanID,
-			&s.Name, &s.Service, &s.Resource, &s.Kind, &s.Status,
-			&s.StartTimeUs, &s.DurationUs, &s.Attributes, &s.Events, &s.IngestedAt, &s.Durable, &s.SampleWeight,
-		); err != nil {
+		if err := scanSpanInto(rows, &s, &s.Durable); err != nil {
 			return nil, err
 		}
 		out = append(out, s)

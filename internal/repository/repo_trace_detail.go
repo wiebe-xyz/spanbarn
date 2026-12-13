@@ -15,7 +15,12 @@ type TraceRead struct {
 	Total int
 }
 
-const traceSpanColumns = `SELECT id, project_id, trace_id, span_id, COALESCE(parent_span_id,''), name, service, resource, kind, status, start_time_us, duration_us, attributes, events, ingested_at, COALESCE(sample_weight, 0) FROM spans WHERE trace_id = ?`
+// spanColumns lists the columns of one span row in the order scanSpanInto reads
+// them. Every spans read selects these, and a read that wants more appends its
+// columns after them.
+const spanColumns = `id, project_id, trace_id, span_id, COALESCE(parent_span_id,''), name, service, resource, kind, status, start_time_us, duration_us, attributes, events, ingested_at, COALESCE(sample_weight, 0)`
+
+const traceSpanColumns = "SELECT " + spanColumns + " FROM spans WHERE trace_id = ?"
 
 // ReadTrace loads a trace's spans in start order, up to maxSpans rows and until
 // their attributes and events pass maxBytes; the span that passes it is the
@@ -94,10 +99,17 @@ func (r *Repository) scanSpansWithin(ctx context.Context, maxBytes int, query st
 
 func scanSpan(rows *sql.Rows) (Span, error) {
 	var s Span
-	err := rows.Scan(
+	err := scanSpanInto(rows, &s)
+	return s, err
+}
+
+// scanSpanInto reads the spanColumns of the current row into s, then any extra
+// destinations for columns appended after them.
+func scanSpanInto(rows *sql.Rows, s *Span, extra ...any) error {
+	dest := append([]any{
 		&s.ID, &s.ProjectID, &s.TraceID, &s.SpanID, &s.ParentSpanID,
 		&s.Name, &s.Service, &s.Resource, &s.Kind, &s.Status,
 		&s.StartTimeUs, &s.DurationUs, &s.Attributes, &s.Events, &s.IngestedAt, &s.SampleWeight,
-	)
-	return s, err
+	}, extra...)
+	return rows.Scan(dest...)
 }
