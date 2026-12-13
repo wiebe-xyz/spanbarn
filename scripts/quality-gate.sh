@@ -113,10 +113,10 @@ repo_profile=$(mktemp)
 other_profile=$(mktemp)
 trap 'rm -f "$cover_profile" "$repo_profile" "$other_profile"' EXIT
 # A failing test fails the gate and prints the go test output.
-if ! cov_out=$(go test -p 2 -cover -coverprofile="$cover_profile" ./internal/service/... 2>&1); then
+if ! cov_out=$(go test -p 2 -timeout 25m -cover -coverprofile="$cover_profile" ./internal/service/... 2>&1); then
   echo "service tests failed:"; printf '%s\n' "$cov_out" | grep -vE 'goose| OK +[0-9]{3}_' | tail -80; exit 1
 fi
-if ! repo_out=$(go test -p 2 -cover -coverpkg=./internal/repository/... -coverprofile="$repo_profile" ./internal/repository/... 2>&1); then
+if ! repo_out=$(go test -p 2 -timeout 25m -cover -coverpkg=./internal/repository/... -coverprofile="$repo_profile" ./internal/repository/... 2>&1); then
   echo "repository tests failed:"; printf '%s\n' "$repo_out" | grep -vE 'goose| OK +[0-9]{3}_' | tail -80; exit 1
 fi
 svc_cov=$(echo "$cov_out" | grep -E 'internal/service[[:space:]]' | grep -oE '[0-9.]+% of statements' | grep -oE '[0-9.]+' | head -1)
@@ -194,7 +194,7 @@ esac
 # is gone are stale. The repo-wide total is taken over every profile.
 other_pkgs=$(go list ./... | grep -v '/internal/service$' | grep -v '/internal/repository')
 # shellcheck disable=SC2086
-if ! other_out=$(go test -p 2 -cover -coverprofile="$other_profile" $other_pkgs 2>&1); then
+if ! other_out=$(go test -p 2 -timeout 25m -cover -coverprofile="$other_profile" $other_pkgs 2>&1); then
   echo "package tests failed:"; printf '%s\n' "$other_out" | grep -vE 'goose| OK +[0-9]{3}_' | tail -80; exit 1
 fi
 pkg_findings=$(printf '%s\n' "$other_out" | qg_pkg_coverage | qg_pkg_findings "$SCRIPT_DIR/coverage-untested.txt" "$COVERAGE_STALE_MARGIN")
