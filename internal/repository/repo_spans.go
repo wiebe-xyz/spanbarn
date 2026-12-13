@@ -157,29 +157,6 @@ func (r *Repository) GetSpansBySpanIDs(spanIDs []string) ([]Span, error) {
 	)
 }
 
-func (r *Repository) DeleteSpansByIDs(ids []int64) (int64, error) {
-	if len(ids) == 0 {
-		return 0, nil
-	}
-	var n int64
-	err := r.execLow(engine.FamilySpans, func(db *sql.DB) error {
-		placeholders := make([]string, len(ids))
-		args := make([]any, len(ids))
-		for i, id := range ids {
-			placeholders[i] = "?"
-			args[i] = id
-		}
-		q := "DELETE FROM spans WHERE id IN (" + strings.Join(placeholders, ",") + ")"
-		res, e := db.Exec(q, args...)
-		if e != nil {
-			return e
-		}
-		n, _ = res.RowsAffected()
-		return nil
-	})
-	return n, err
-}
-
 // spanDeleteChunk is how many spans one write job of DeleteSpansByMaxID
 // deletes. spans carries 16 indexes on prod, and one DELETE of a whole
 // retention batch (6,297 rows) held the write slot 10.2s on 2026-10-28. A chunk
@@ -234,36 +211,6 @@ func deleteInChunks(size int64, chunk func() (int64, error)) (int64, error) {
 			return total, err
 		}
 	}
-}
-
-func (r *Repository) DeleteBoringTraces(olderThan, newerThan time.Time, slowThresholdUS int64) (int64, error) {
-	var total int64
-	for {
-		var n int64
-		err := r.execLow(engine.FamilySpans, func(db *sql.DB) error {
-			res, e := db.Exec(`DELETE FROM spans WHERE trace_id IN (
-				SELECT trace_id FROM spans
-				WHERE ingested_at < ? AND ingested_at >= ?
-				GROUP BY trace_id
-				HAVING MAX(CASE WHEN status IN ('error','ERROR','Error') THEN 1 ELSE 0 END) = 0
-				AND MAX(duration_us) <= ?
-				LIMIT 1000)`,
-				olderThan, newerThan, slowThresholdUS)
-			if e != nil {
-				return e
-			}
-			n, _ = res.RowsAffected()
-			return nil
-		})
-		if err != nil {
-			return total, err
-		}
-		total += n
-		if n == 0 {
-			break
-		}
-	}
-	return total, nil
 }
 
 func (r *Repository) DeleteSpansOlderThan(cutoff time.Time) (int64, error) {

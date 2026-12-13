@@ -213,40 +213,6 @@ func TestGetSpansBySpanIDs(t *testing.T) {
 	}
 }
 
-func TestDeleteSpansByIDs(t *testing.T) {
-	repo := setupTestDB(t)
-	p, _ := repo.CreateProject("proj", "Proj")
-	_ = repo.InsertSpans([]Span{
-		makeSpan(p.ID, "t1", "s1", "web", "op", "ok", 100),
-		makeSpan(p.ID, "t1", "s2", "web", "op", "ok", 200),
-	})
-
-	all, _ := repo.QuerySpans(SpanFilter{ProjectID: p.ID, Limit: 10})
-	ids := []int64{all[0].ID}
-
-	n, err := repo.DeleteSpansByIDs(ids)
-	if err != nil {
-		t.Fatalf("DeleteSpansByIDs: %v", err)
-	}
-	if n != 1 {
-		t.Fatalf("expected 1 deleted, got %d", n)
-	}
-
-	remaining, _ := repo.QuerySpans(SpanFilter{ProjectID: p.ID, Limit: 10})
-	if len(remaining) != 1 {
-		t.Fatalf("expected 1 remaining, got %d", len(remaining))
-	}
-
-	// Empty input.
-	n, err = repo.DeleteSpansByIDs(nil)
-	if err != nil {
-		t.Fatalf("DeleteSpansByIDs empty: %v", err)
-	}
-	if n != 0 {
-		t.Fatalf("expected 0, got %d", n)
-	}
-}
-
 func TestQueryServiceStatsFromSpans(t *testing.T) {
 	repo := setupTestDB(t)
 	p, _ := repo.CreateProject("proj", "Proj")
