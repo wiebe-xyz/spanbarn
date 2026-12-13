@@ -249,7 +249,7 @@ Each requirement names the issue that asked for it and the test that proves it. 
 | Claim | Source | Tree |
 |---|---|---|
 | Litestream integration backs SQLite up to S3 (US-9). | Original spec, [#19](https://github.com/wiebe-xyz/spanbarn/issues/19) | No Go code uses Litestream. Disaster recovery is an hourly settings-only snapshot (`spanbarn db snapshot-settings`, `internal/repository/engine/dr.go`). `deploy/docs/disaster-recovery.md` says so. |
-| Full spans are kept for 72 hours by default. | Original spec, US-4 | `SPANBARN_RETENTION_FULL_HOURS` defaults to 0; interesting spans are kept 48 hours and boring spans 30 minutes (`internal/config/config.go`). |
+| Full spans are kept for 72 hours by default. | Original spec, US-4 | `SPANBARN_RETENTION_FULL_HOURS` defaults to 0; interesting spans are kept 48 hours and boring spans 30 minutes (`internal/config/load.go`). |
 | Errors are kept for `RETENTION_ERROR_DAYS`. | Original spec, US-4 | The variable is `SPANBARN_RETENTION_ERROR_DAYS` and defaults to 90; an error exemplar per operation lives `SPANBARN_RETENTION_ERROR_EXEMPLAR_DAYS` (30). |
 | Session tokens are HMAC-signed. | Original spec, US-10 | Sessions are opaque cookies backed by a `web_sessions` row (`internal/repository/repo_sessions_test.go`); CLAUDE.md says the same. |
 | Client errors are forwarded to BugBarn when configured (US-13). | Original spec | `internal/api/client_errors.go` truncates and accepts the payload and does not call BugBarn. The BugBarn handler in `internal/observability` captures SpanBarn's own error logs only. Forwarding of browser errors: not established. |
@@ -267,7 +267,7 @@ Each requirement names the issue that asked for it and the test that proves it. 
 ## Sources
 
 - The original spec text (git history of this file), [plan.md](./plan.md), [tasks.md](./tasks.md), [data-model.md](./data-model.md), [contracts/](./contracts/)
-- `internal/api/routes.go`, `internal/config/config.go`, `internal/retention/`, `internal/alert/`, `internal/observability/`
+- `internal/api/routes.go`, `internal/config/`, `internal/retention/`, `internal/alert/`, `internal/observability/`
 - `CLAUDE.md`, `deploy/docs/disaster-recovery.md`
 - GitHub issues #1 to #25 (scaffold), #50, #166, #169 to #171, #176, #193, #222 to #225, #315, #320, #331, #333, #348
 | OTLP/JSON ids are accepted as the encoding specifies. | FR-003 | Until this change protojson base64-decoded hex trace ids, storing a 24-byte id of 48 hex characters that no API span could share ([boekslop#82](https://github.com/webwiebe/boekslop/issues/82)). Hex ids of 32 and 16 characters are converted before decoding. |

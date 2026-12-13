@@ -27,7 +27,7 @@ func requireWired(t *testing.T, read readSide) {
 // 503 (#637, #639).
 func TestReadHandleRecoversOnceTheDatabaseCanBeOpened(t *testing.T) {
 	data := filepath.Join(t.TempDir(), "data")
-	cfg := config.Config{DBPath: filepath.Join(data, "spanbarn.db"), SQLiteROCacheMB: 2}
+	cfg := config.Config{DBPath: filepath.Join(data, "spanbarn.db"), SQLite: config.SQLiteConfig{ROCacheMB: 2}}
 	// A file where the data directory belongs, so that no connection can open.
 	if err := os.WriteFile(data, nil, 0o600); err != nil {
 		t.Fatal(err)

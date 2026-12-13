@@ -247,7 +247,7 @@ func (s *standaloneMode) wireAPI() {
 	// Mutations (trace exclusions, alerts CRUD) still use the write repo.
 	s.apiServer = api.NewServerWithQuery(serverCfg, s.ingestHandler, s.querySvc, sessions, logger,
 		api.WithRepository(s.repo),
-		api.WithLogin(userAuth, cfg.LoginRatePerMinute, cfg.IngestRatePerMinute, cfg.APIRatePerMinute),
+		api.WithLogin(userAuth, cfg.RateLimit.LoginPerMinute, cfg.RateLimit.IngestPerMinute, cfg.RateLimit.APIPerMinute),
 		api.WithAuthorizer(authorizer),
 		api.WithTraceBuffer(s.traceBuffer),
 		api.WithPaths(cfg.DBPath, cfg.SpoolDir),

@@ -177,10 +177,10 @@ func applyQueryTimeout(repo *repository.Repository, cfg config.Config) {
 // file), runs migrations and returns the repository on top of them.
 func openWriteRepo(cfg config.Config, logger *slog.Logger) (*engine.Storage, *repository.Repository, error) {
 	store, err := engine.OpenStorage(context.Background(), cfg.DBPath, engine.StorageOptions{
-		CacheMB:       cfg.SQLiteCacheMB,
-		MmapMB:        cfg.SQLiteMmapMB,
-		AttachCacheMB: cfg.SQLiteROCacheMB,
-		AttachMmapMB:  cfg.SQLiteROMmapMB,
+		CacheMB:       cfg.SQLite.CacheMB,
+		MmapMB:        cfg.SQLite.MmapMB,
+		AttachCacheMB: cfg.SQLite.ROCacheMB,
+		AttachMmapMB:  cfg.SQLite.ROMmapMB,
 		CutOver:       true,
 		Shards:        shardRetention(cfg),
 		Logger:        logger,
@@ -192,7 +192,7 @@ func openWriteRepo(cfg config.Config, logger *slog.Logger) (*engine.Storage, *re
 		return nil, nil, fmt.Errorf("open database: %w", err)
 	}
 	logger.Info("storage", "path", cfg.DBPath, "spans_file", store.Split(),
-		"mmap_mb", cfg.SQLiteMmapMB, "attach_mmap_mb", cfg.SQLiteROMmapMB)
+		"mmap_mb", cfg.SQLite.MmapMB, "attach_mmap_mb", cfg.SQLite.ROMmapMB)
 	repo := repository.ForStorage(store)
 	applyQueryTimeout(repo, cfg)
 	return store, repo, nil
@@ -290,7 +290,7 @@ func startWriteSchedulers(ctx context.Context, wg *sync.WaitGroup, store *engine
 
 // openReadDB opens the read-only handle dashboard reads use.
 func openReadDB(cfg config.Config) (*engine.DB, error) {
-	return engine.OpenReadDB(cfg.DBPath, cfg.SQLiteROCacheMB, cfg.SQLiteROMmapMB)
+	return engine.OpenReadDB(cfg.DBPath, cfg.SQLite.ROCacheMB, cfg.SQLite.ROMmapMB)
 }
 
 // openQueryRepo opens the read-only DB used for dashboard reads.
@@ -309,7 +309,7 @@ func openQueryRepo(cfg config.Config) (*engine.DB, *repository.Repository, error
 // without shards keeps reading through db. Close the result after the
 // goroutines in wg have stopped.
 func startShardReaders(ctx context.Context, wg *sync.WaitGroup, cfg config.Config, db *engine.DB, repo *repository.Repository, logger *slog.Logger) *engine.ShardReaders {
-	rs := engine.NewShardReaders(db.DB, cfg.DBPath, cfg.SQLiteROCacheMB, cfg.SQLiteROMmapMB, logger)
+	rs := engine.NewShardReaders(db.DB, cfg.DBPath, cfg.SQLite.ROCacheMB, cfg.SQLite.ROMmapMB, logger)
 	repo.SetShardReaders(rs)
 	safeGo("shard-readers", wg, func() { rs.Run(ctx, 30*time.Second) })
 	return rs

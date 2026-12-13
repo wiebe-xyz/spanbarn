@@ -35,11 +35,11 @@ type intSetting struct {
 	key    string
 }
 
-// intSettings lists every integer setting config.go reads, with the helper it
+// intSettings lists every integer setting load.go reads, with the helper it
 // reads it through, so a setting added later is covered without editing a table.
 func intSettings(t *testing.T) []intSetting {
 	t.Helper()
-	file, err := parser.ParseFile(token.NewFileSet(), "config.go", nil, 0)
+	file, err := parser.ParseFile(token.NewFileSet(), "load.go", nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func readInt(helper, key string, fallback int) int {
 func TestEveryIntSettingHandlesZeroAsDocumented(t *testing.T) {
 	settings := intSettings(t)
 	if len(settings) < minIntSettings {
-		t.Fatalf("found %d integer settings in config.go, want at least %d", len(settings), minIntSettings)
+		t.Fatalf("found %d integer settings in load.go, want at least %d", len(settings), minIntSettings)
 	}
 	const fallback = 42
 	for _, s := range settings {

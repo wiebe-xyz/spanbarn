@@ -40,11 +40,11 @@ import (
 //  4. Full API server wired into the same mux (mutations + login now available)
 //  5. Redis queue connect + workers
 func runWriterMode(cfg config.Config, logger *slog.Logger) error {
-	if cfg.RedisQueueURL == "" {
+	if cfg.Queue.URL == "" {
 		return fmt.Errorf("SPANBARN_REDIS_QUEUE_URL is required in writer mode")
 	}
 
-	logger.Info("starting in writer mode", "redis_queue", cfg.RedisQueueURL)
+	logger.Info("starting in writer mode", "redis_queue", cfg.Queue.URL)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	w := &writerMode{cfg: cfg, logger: logger, ctx: ctx}
@@ -177,7 +177,7 @@ func (w *writerMode) wireAPI() {
 	// No ingest handler — OTLP goes to the reader pod per ingress rules.
 	w.apiServer = api.NewServerWithQuery(serverCfg, nil, w.querySvc, sessions, logger,
 		api.WithRepository(w.repo),
-		api.WithLogin(userAuth, cfg.LoginRatePerMinute, cfg.IngestRatePerMinute, cfg.APIRatePerMinute),
+		api.WithLogin(userAuth, cfg.RateLimit.LoginPerMinute, cfg.RateLimit.IngestPerMinute, cfg.RateLimit.APIPerMinute),
 		api.WithAuthorizer(w.authorizer),
 		api.WithPaths(cfg.DBPath, cfg.SpoolDir),
 		api.WithCache(w.querySvc.Cache()),
@@ -198,8 +198,8 @@ func (w *writerMode) wireAPI() {
 // connectQueue is the first part of step 5: the Redis write queue and the shard
 // readers.
 func (w *writerMode) connectQueue() error {
-	w.logger.Info("connecting to write queue (retrying until ready)", "url", w.cfg.RedisQueueURL)
-	writeQueue, err := queue.NewRedisQueueWithRetry(w.ctx, w.cfg.RedisQueueURL)
+	w.logger.Info("connecting to write queue (retrying until ready)", "url", w.cfg.Queue.URL)
+	writeQueue, err := queue.NewRedisQueueWithRetry(w.ctx, w.cfg.Queue.URL)
 	if err != nil {
 		return fmt.Errorf("connect to write queue: %w", err)
 	}
@@ -270,7 +270,7 @@ func (w *writerMode) startQueueWorker() {
 	rw.SetBoringPolicy(boringPolicy)
 	rw.SetMinuteFloor(minuteFloor)
 	rw.SetHourFloor(hourFloor)
-	rw.SetStagingMode(cfg.SpanStagingEnabled)
+	rw.SetStagingMode(cfg.TraceBuffer.StagingEnabled)
 	w.ledger = startWriterSpanLedger(w.workerCtx, &w.wg, rw, w.repo, w.queryRepo, w.writeQueue, cfg, w.logger)
 	w.apiServer.RegisterWorkerCounters(rw.Counts)
 	w.apiServer.RegisterQueueEvents(worker.QueueEventNames, rw.QueueEvent)
@@ -279,7 +279,7 @@ func (w *writerMode) startQueueWorker() {
 	// Span staging (opt-in): the redis worker only appends to spans_staging; this
 	// flusher does accumulation + classification + indexed storage per complete
 	// trace off the hot path, with a hard-age GC so staging can't grow unbounded.
-	if cfg.SpanStagingEnabled {
+	if cfg.TraceBuffer.StagingEnabled {
 		flusher := newStagingFlusher(cfg, w.queryRepo, w.repo, w.accumulator, boringPolicy, minuteFloor, hourFloor, w.logger)
 		safeGo("staging-flusher", &w.wg, func() { flusher.Run(w.workerCtx) })
 	}

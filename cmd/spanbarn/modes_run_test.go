@@ -105,7 +105,7 @@ func TestRunStandaloneServesAndStopsOnSIGTERM(t *testing.T) {
 func TestRunWriterModeServesAndStopsOnSIGTERM(t *testing.T) {
 	mr := miniredis.RunT(t)
 	cfg, addr := modeTestConfig(t)
-	cfg.RedisQueueURL = fmt.Sprintf("redis://%s", mr.Addr())
+	cfg.Queue.URL = fmt.Sprintf("redis://%s", mr.Addr())
 	logger := slog.New(slog.DiscardHandler)
 	runModeAndStop(t, addr, "/api/v1/ready", func() error { return runWriterMode(cfg, logger) })
 }
