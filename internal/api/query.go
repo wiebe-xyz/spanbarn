@@ -33,12 +33,7 @@ func (h *queryHandlers) handleServices(w http.ResponseWriter, r *http.Request) {
 	serverOnly := r.URL.Query().Get("server_only") == "true"
 
 	services, err := h.svc.ListServices(ctx, projectID, from, to, serverOnly)
-	if err != nil {
-		writeServerError(w, r, "query failed", err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, services)
+	writeQueryJSON(w, r, services, err)
 }
 
 func (h *queryHandlers) handleOperations(w http.ResponseWriter, r *http.Request) {
@@ -71,12 +66,7 @@ func (h *queryHandlers) handleOperations(w http.ResponseWriter, r *http.Request)
 	kind := r.URL.Query().Get("kind")
 
 	ops, err := h.svc.ListOperations(ctx, parseInt64Param(r, "project_id", 0), svcName, from, to, kind)
-	if err != nil {
-		writeServerError(w, r, "query failed", err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, ops)
+	writeQueryJSON(w, r, ops, err)
 }
 
 func (h *queryHandlers) handleTimeseries(w http.ResponseWriter, r *http.Request) {
@@ -117,12 +107,7 @@ func (h *queryHandlers) handleTimeseries(w http.ResponseWriter, r *http.Request)
 	}
 
 	ts, err := h.svc.GetTimeseries(ctx, parseInt64Param(r, "project_id", 0), svcName, opName, from, to, interval)
-	if err != nil {
-		writeServerError(w, r, "query failed", err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, ts)
+	writeQueryJSON(w, r, ts, err)
 }
 
 func (h *queryHandlers) handleTraces(w http.ResponseWriter, r *http.Request) {
@@ -196,12 +181,7 @@ func (h *queryHandlers) handleTraceGroups(w http.ResponseWriter, r *http.Request
 	}
 
 	groups, err := h.svc.ListTraceGroups(ctx, filter)
-	if err != nil {
-		writeServerError(w, r, "query failed", err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, groups)
+	writeQueryJSON(w, r, groups, err)
 }
 
 func (h *queryHandlers) handleTraceDetail(w http.ResponseWriter, r *http.Request) {
@@ -250,13 +230,7 @@ func (h *queryHandlers) handleDependencies(w http.ResponseWriter, r *http.Reques
 	svcFilter := r.URL.Query().Get("service")
 
 	deps, coverage, err := h.svc.ListDependencies(ctx, parseInt64Param(r, "project_id", 0), from, to, svcFilter)
-	if err != nil {
-		writeServerError(w, r, "query failed", err)
-		return
-	}
-
-	writeCoverage(w, coverage)
-	writeJSON(w, http.StatusOK, deps)
+	writeQueryJSONCovered(w, r, deps, coverage, err)
 }
 
 func (h *queryHandlers) handleDependencyTraces(w http.ResponseWriter, r *http.Request) {
@@ -281,12 +255,7 @@ func (h *queryHandlers) handleDependencyTraces(w http.ResponseWriter, r *http.Re
 	}
 
 	traces, err := h.svc.GetDependencyTraces(ctx, parseInt64Param(r, "project_id", 0), target, targetType, from, to, limit)
-	if err != nil {
-		writeServerError(w, r, "query failed", err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, traces)
+	writeQueryJSON(w, r, traces, err)
 }
 
 func (h *queryHandlers) handleDatabaseQueries(w http.ResponseWriter, r *http.Request) {
@@ -301,13 +270,7 @@ func (h *queryHandlers) handleDatabaseQueries(w http.ResponseWriter, r *http.Req
 	svcFilter := r.URL.Query().Get("service")
 
 	queries, coverage, err := h.svc.ListDatabaseQueries(ctx, parseInt64Param(r, "project_id", 0), from, to, svcFilter)
-	if err != nil {
-		writeServerError(w, r, "query failed", err)
-		return
-	}
-
-	writeCoverage(w, coverage)
-	writeJSON(w, http.StatusOK, queries)
+	writeQueryJSONCovered(w, r, queries, coverage, err)
 }
 
 func (h *queryHandlers) handleDatabaseQueryDetail(w http.ResponseWriter, r *http.Request) {
@@ -327,12 +290,7 @@ func (h *queryHandlers) handleDatabaseQueryDetail(w http.ResponseWriter, r *http
 	svcFilter := r.URL.Query().Get("service")
 
 	spans, err := h.svc.GetDatabaseQuerySpans(ctx, parseInt64Param(r, "project_id", 0), from, to, pattern, svcFilter)
-	if err != nil {
-		writeServerError(w, r, "query failed", err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, spans)
+	writeQueryJSON(w, r, spans, err)
 }
 
 func (h *queryHandlers) handleServiceMap(w http.ResponseWriter, r *http.Request) {
@@ -352,12 +310,7 @@ func (h *queryHandlers) handleServiceMap(w http.ResponseWriter, r *http.Request)
 	projectID := parseInt64Param(r, "project_id", 0)
 
 	sm, err := h.svc.GetServiceMap(ctx, projectID, from, to)
-	if err != nil {
-		writeServerError(w, r, "query failed", err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, sm)
+	writeQueryJSON(w, r, sm, err)
 }
 
 func (h *queryHandlers) handleWebVitals(w http.ResponseWriter, r *http.Request) {
@@ -372,12 +325,7 @@ func (h *queryHandlers) handleWebVitals(w http.ResponseWriter, r *http.Request) 
 	svcFilter := r.URL.Query().Get("service")
 
 	vitals, err := h.svc.GetWebVitals(ctx, svcFilter, from, to)
-	if err != nil {
-		writeServerError(w, r, "query failed", err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, vitals)
+	writeQueryJSON(w, r, vitals, err)
 }
 
 func (h *queryHandlers) handleWebVitalsTimeseries(w http.ResponseWriter, r *http.Request) {
@@ -400,12 +348,7 @@ func (h *queryHandlers) handleWebVitalsTimeseries(w http.ResponseWriter, r *http
 	interval := parseInterval(r.URL.Query().Get("interval"))
 
 	ts, err := h.svc.GetWebVitalsTimeseries(ctx, svcFilter, page, metric, from, to, interval)
-	if err != nil {
-		writeServerError(w, r, "query failed", err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, ts)
+	writeQueryJSON(w, r, ts, err)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -423,6 +366,25 @@ func writeCoverage(w http.ResponseWriter, c service.Coverage) {
 	if c.Truncated && c.CoveredFrom != nil {
 		w.Header().Set(coveredFromHeader, c.CoveredFrom.UTC().Format(time.RFC3339))
 	}
+}
+
+// writeQueryJSON ends a query handler: a service error becomes a 500, anything
+// else is written as the 200 JSON body.
+func writeQueryJSON(w http.ResponseWriter, r *http.Request, v any, err error) {
+	if err != nil {
+		writeServerError(w, r, "query failed", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, v)
+}
+
+// writeQueryJSONCovered is writeQueryJSON for a list that reports its coverage
+// in a header; the header is set only when the read succeeded.
+func writeQueryJSONCovered(w http.ResponseWriter, r *http.Request, v any, c service.Coverage, err error) {
+	if err == nil {
+		writeCoverage(w, c)
+	}
+	writeQueryJSON(w, r, v, err)
 }
 
 // writeListJSON writes a JSON list response for a list endpoint: a query error
