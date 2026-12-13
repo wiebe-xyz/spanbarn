@@ -1,38 +1,17 @@
-import { type ReactElement, useEffect, useRef, useState } from 'react'
-import { NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom'
-import { Activity, LogOut } from 'lucide-react'
-import { useIambarnSession, iambarnLogout, useIambarnProfile } from '../api/iambarnWidget'
-import { isOIDCSession } from '../api/clientConfig'
-import { IambarnProfileModal } from './IambarnProfileModal'
+import type { ReactElement } from 'react'
+import { NavLink, Outlet } from 'react-router-dom'
+import { Activity } from 'lucide-react'
+import { AccountMenu } from './AccountMenu'
 import { MobileTabBar } from './MobileTabBar'
 import { PWAInstallBanner } from './PWAInstallBanner'
+import { usePrefetchAdjacent } from './usePrefetchAdjacent'
 import { navManifest } from '../navManifest'
 import { EnvironmentSelect } from './EnvironmentSelect'
 import { useEnvironment } from '../environment'
 
 export function DashboardLayout(): ReactElement {
-  const navigate = useNavigate()
-  const location = useLocation()
-  const session = useIambarnSession()
-  const oidc = isOIDCSession()
-  const profile = useIambarnProfile()
-  const [profileOpen, setProfileOpen] = useState(false)
-  const chipRef = useRef<HTMLButtonElement>(null)
   const environment = useEnvironment()
-
-  useEffect(() => {
-    if (navigator.serviceWorker?.controller) {
-      navigator.serviceWorker.controller.postMessage({
-        type: 'PREFETCH_ADJACENT',
-        path: location.pathname,
-      })
-    }
-  }, [location.pathname])
-
-  const handleLogout = async () => {
-    setProfileOpen(false)
-    await iambarnLogout(session, () => navigate('/login?logged_out=1', { replace: true }))
-  }
+  usePrefetchAdjacent()
 
   return (
     <div className="dashboard-layout" style={{ display: 'flex', minHeight: '100vh' }}>
@@ -96,70 +75,7 @@ export function DashboardLayout(): ReactElement {
           ))}
         </nav>
 
-        {/* User actions */}
-        <div style={{ padding: '0.75rem 0.5rem', borderTop: '1px solid var(--border)' }}>
-          {oidc ? (
-            <button
-              ref={chipRef}
-              onClick={() => setProfileOpen(true)}
-              className="btn"
-              style={{
-                width: '100%',
-                justifyContent: 'flex-start',
-                background: 'transparent',
-                border: 'none',
-                color: 'var(--text-muted)',
-                gap: '0.625rem',
-              }}
-            >
-              {/* SpanBarn-owned chip fed by the profile cookie — never blanks out. */}
-              {profile?.picture ? (
-                <img
-                  src={profile.picture}
-                  alt=""
-                  style={{ width: 28, height: 28, borderRadius: '50%', objectFit: 'cover', flexShrink: 0 }}
-                  onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = 'none' }}
-                />
-              ) : (
-                <div
-                  style={{
-                    width: 28, height: 28, borderRadius: '50%', background: 'var(--accent)', color: '#fff',
-                    display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 600, flexShrink: 0,
-                  }}
-                >
-                  {(profile?.name || profile?.email || '?')[0].toUpperCase()}
-                </div>
-              )}
-              <span style={{ fontSize: '0.875rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                {profile?.name || profile?.email || 'Account'}
-              </span>
-            </button>
-          ) : (
-            <button
-              onClick={handleLogout}
-              className="btn"
-              style={{
-                width: '100%',
-                justifyContent: 'center',
-                background: 'transparent',
-                border: 'none',
-                color: 'var(--text-muted)',
-              }}
-            >
-              <LogOut size={16} />
-              Logout
-            </button>
-          )}
-        </div>
-        {profileOpen && oidc && (
-          <IambarnProfileModal
-            issuer={session?.issuer ?? ''}
-            proxyUrl={session?.proxyUrl ?? ''}
-            triggerRef={chipRef}
-            onClose={() => setProfileOpen(false)}
-            onLogout={handleLogout}
-          />
-        )}
+        <AccountMenu />
       </aside>
 
       {/* Main content */}

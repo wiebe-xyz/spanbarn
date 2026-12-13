@@ -1,26 +1,14 @@
-import { useRef, useState, type ReactElement } from 'react'
-import { NavLink, useNavigate } from 'react-router-dom'
+import { useState, type ReactElement } from 'react'
+import { NavLink } from 'react-router-dom'
 import { MoreHorizontal, LogOut } from 'lucide-react'
-import { useIambarnSession, iambarnLogout, useIambarnProfile } from '../api/iambarnWidget'
-import { isOIDCSession } from '../api/clientConfig'
-import { IambarnProfileModal } from './IambarnProfileModal'
+import { AccountAvatar } from './AccountMenu'
+import { accountLabel, useAccount } from './useAccount'
 import { MenuButton, MenuLink } from './MobileMenuItems'
 import { mobileMoreItems, mobileTabs } from '../navManifest'
 
 export function MobileTabBar(): ReactElement {
   const [moreOpen, setMoreOpen] = useState(false)
-  const session = useIambarnSession()
-  const oidc = isOIDCSession()
-  const profile = useIambarnProfile()
-  const [profileOpen, setProfileOpen] = useState(false)
-  const profileBtnRef = useRef<HTMLButtonElement>(null)
-  const navigate = useNavigate()
-
-  const handleLogout = async () => {
-    setProfileOpen(false)
-    setMoreOpen(false)
-    await iambarnLogout(session, () => navigate('/login?logged_out=1', { replace: true }))
-  }
+  const { oidc, profile, triggerRef, openProfile, logout, modal } = useAccount(() => setMoreOpen(false))
 
   return (
     <>
@@ -58,39 +46,12 @@ export function MobileTabBar(): ReactElement {
             <MenuLink key={to} to={to} icon={icon} label={label} onNavigate={() => setMoreOpen(false)} />
           ))}
           {oidc && (
-            <MenuButton
-              buttonRef={profileBtnRef}
-              onClick={() => {
-                setMoreOpen(false)
-                setProfileOpen(true)
-              }}
-            >
-              {profile?.picture ? (
-                <img
-                  src={profile.picture}
-                  alt=""
-                  style={{ width: 24, height: 24, borderRadius: '50%', objectFit: 'cover', flexShrink: 0 }}
-                  onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = 'none' }}
-                />
-              ) : (
-                <div
-                  style={{
-                    width: 24, height: 24, borderRadius: '50%', background: 'var(--accent)', color: '#fff',
-                    display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, fontWeight: 600, flexShrink: 0,
-                  }}
-                >
-                  {(profile?.name || profile?.email || '?')[0].toUpperCase()}
-                </div>
-              )}
-              {profile?.name || profile?.email || 'Account'}
+            <MenuButton buttonRef={triggerRef} onClick={openProfile}>
+              <AccountAvatar profile={profile} variant="menu" />
+              {accountLabel(profile)}
             </MenuButton>
           )}
-          <MenuButton
-            onClick={() => {
-              setMoreOpen(false)
-              void handleLogout()
-            }}
-          >
+          <MenuButton onClick={() => void logout()}>
             <LogOut size={18} />
             Logout
           </MenuButton>
@@ -164,15 +125,7 @@ export function MobileTabBar(): ReactElement {
           More
         </button>
       </nav>
-      {profileOpen && oidc && (
-        <IambarnProfileModal
-          issuer={session?.issuer ?? ''}
-          proxyUrl={session?.proxyUrl ?? ''}
-          triggerRef={profileBtnRef}
-          onClose={() => setProfileOpen(false)}
-          onLogout={handleLogout}
-        />
-      )}
+      {modal}
     </>
   )
 }
