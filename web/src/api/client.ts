@@ -190,15 +190,42 @@ async function fetchCoveredList<T>(url: string): Promise<CoveredList<T>> {
   return { items: items ?? [], coveredFrom }
 }
 
-function qs(params: Record<string, string | number | undefined>): string {
-  const entries = Object.entries(params).filter(
-    ([, v]) => v !== undefined && v !== '',
-  )
-  if (entries.length === 0) return ''
-  return '?' + entries.map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`).join('&')
+type QsValue = string | number | undefined
+
+/** Query-string values: a scalar is left out when undefined or empty; an array repeats its key once per value. */
+type QsParams = Record<string, QsValue | readonly string[]>
+
+type TimeRange = { from: string; to: string }
+
+type PromptDetailParams = TimeRange & {
+  name: string
+  model?: string
+  service?: string
+  status?: string
+  finishReason?: string
 }
 
-/** Appends one key=value pair per value onto a query string that qs may have started (or left empty). */
+type MetricSeriesParams = TimeRange & {
+  name: string
+  labels?: Record<string, string>
+  limit?: number
+  /** 0 or unset sends no project_id. */
+  projectId?: number
+  groupBy?: string[]
+}
+
+function qs(params: QsParams): string {
+  const parts: string[] = []
+  for (const [k, v] of Object.entries(params)) {
+    if (Array.isArray(v)) {
+      for (const item of v as readonly string[]) parts.push(`${k}=${encodeURIComponent(item)}`)
+    } else if (v !== undefined && v !== '') {
+      parts.push(`${k}=${encodeURIComponent(String(v))}`)
+    }
+  }
+  return parts.length === 0 ? '' : '?' + parts.join('&')
+}
+
 /** A helper that reads or writes one project's data refuses to run without that project, so a missing id fails loudly and never falls back to project 1. */
 function requireProjectId(projectId: number, what: string): number {
   if (!Number.isInteger(projectId) || projectId <= 0) {
@@ -207,90 +234,65 @@ function requireProjectId(projectId: number, what: string): number {
   return projectId
 }
 
-function repeatedParam(base: string, key: string, values: string[] | undefined): string {
-  const parts = (values ?? []).map((v) => `${key}=${encodeURIComponent(v)}`)
-  if (parts.length === 0) return base
-  return base + (base.includes('?') ? '&' : '?') + parts.join('&')
+/** label[key]=value filters for qs: one entry per label, keeping empty values. */
+function labelParams(labels: Record<string, string> | undefined): Record<string, string[]> {
+  return Object.fromEntries(
+    Object.entries(labels ?? {}).map(([k, v]) => [`label[${encodeURIComponent(k)}]`, [v]]),
+  )
 }
 
-/** Encodes label[key]=value filters, joined onto an existing query string. */
-function labelQuery(labels: Record<string, string> | undefined, base: string): string {
-  const parts = Object.entries(labels ?? {}).map(
-    ([k, v]) => `label[${encodeURIComponent(k)}]=${encodeURIComponent(v)}`,
-  )
-  if (parts.length === 0) return ''
-  return (base.includes('?') ? '&' : '?') + parts.join('&')
+/** camelCase field name to the snake_case query key. */
+function snakeKey(field: string): string {
+  return field.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`)
+}
+
+/**
+ * The query string for a scope object. `keys` lists the fields to send, in order, each as its
+ * snake_case name; fields in `zeroless` are left out when 0 or empty; `extra` is appended as given.
+ */
+function scopeQs<S extends object>(
+  scope: S,
+  keys: ReadonlyArray<keyof S & string>,
+  opts: { zeroless?: ReadonlyArray<keyof S & string>; extra?: QsParams } = {},
+): string {
+  const params: QsParams = {}
+  for (const k of keys) {
+    const v = scope[k] as QsValue | readonly string[]
+    params[snakeKey(k)] = opts.zeroless?.includes(k) && !v ? undefined : v
+  }
+  return qs({ ...params, ...opts.extra })
 }
 
 function dashboardQs(f: DashboardFilter, extra: Record<string, string | undefined> = {}): string {
-  return qs({
-    from: f.from,
-    to: f.to,
-    project_id: f.projectId || undefined,
-    service: f.service,
-    name: f.name,
-    status: f.status,
-    min_duration_us: f.minDurationUs || undefined,
-    max_duration_us: f.maxDurationUs || undefined,
-    ...extra,
-  })
+  return scopeQs(
+    f,
+    ['from', 'to', 'projectId', 'service', 'name', 'status', 'minDurationUs', 'maxDurationUs'],
+    { zeroless: ['projectId', 'minDurationUs', 'maxDurationUs'], extra },
+  )
 }
 
 function analyzeQs(p: AnalyzeParams): string {
-  const q = new URLSearchParams({ project_id: String(p.projectId), from: p.from, to: p.to })
-  if (p.filter) q.set('filter', p.filter)
-  for (const g of p.groupBy) q.append('group_by', g)
-  for (const c of p.calcs) q.append('calc', c)
-  if (p.orderBy) q.set('order_by', p.orderBy)
-  if (p.asc) q.set('order', 'asc')
-  if (p.limit) q.set('limit', String(p.limit))
-  if (p.sample) q.set('sample', String(p.sample))
-  if (p.bucket) q.set('bucket', String(p.bucket))
-  return '?' + q.toString()
+  return scopeQs(
+    { ...p, calc: p.calcs, order: p.asc ? 'asc' : undefined },
+    ['projectId', 'from', 'to', 'filter', 'groupBy', 'calc', 'orderBy', 'order', 'limit', 'sample', 'bucket'],
+    { zeroless: ['limit', 'sample', 'bucket'] },
+  )
 }
 
 function healthQs(s: TraceHealthScope): string {
-  return qs({ project_id: s.projectId, from: s.from, to: s.to, limit: s.limit })
+  return scopeQs(s, ['projectId', 'from', 'to', 'limit'])
 }
 
 function attributeQs(s: AttributeScope): string {
-  return qs({
-    project_id: s.projectId,
-    from: s.from,
-    to: s.to,
-    span_name: s.spanName,
-    service: s.service,
-    key: s.key,
-    sample: s.sample,
-    max_spans: s.maxSpans,
-    top: s.top,
-  })
+  return scopeQs(s, ['projectId', 'from', 'to', 'spanName', 'service', 'key', 'sample', 'maxSpans', 'top'])
 }
 
 function compareQs(s: AttributeCompareScope): string {
-  return qs({
-    project_id: s.projectId,
-    from: s.from,
-    to: s.to,
-    selection: s.selection,
-    baseline: s.baseline,
-    sample: s.sample,
-    max_spans: s.maxSpans,
-    limit: s.limit,
-    top: s.top,
-  })
+  return scopeQs(s, ['projectId', 'from', 'to', 'selection', 'baseline', 'sample', 'maxSpans', 'limit', 'top'])
 }
 
 function heatmapQs(s: HeatmapScope): string {
-  return qs({
-    project_id: s.projectId,
-    from: s.from,
-    to: s.to,
-    filter: s.filter,
-    time_buckets: s.timeBuckets,
-    duration_buckets: s.durationBuckets,
-    max_spans: s.maxSpans,
-  })
+  return scopeQs(s, ['projectId', 'from', 'to', 'filter', 'timeBuckets', 'durationBuckets', 'maxSpans'])
 }
 
 export const api = {
@@ -349,7 +351,7 @@ export const api = {
 
   searchTraces: (params: TraceSearchParams) =>
     fetchJSON<TraceSummary[]>(
-      `/api/v1/traces${repeatedParam(qs({
+      `/api/v1/traces${qs({
         service: params.service,
         operation: params.operation,
         status: params.status,
@@ -365,7 +367,8 @@ export const api = {
         to: params.to,
         limit: params.limit,
         offset: params.offset,
-      }), 'exclude_operation', params.excludeOperations)}`,
+        exclude_operation: params.excludeOperations,
+      })}`,
     ),
 
   getTraceGroups: (
@@ -378,11 +381,15 @@ export const api = {
     excludeOperations?: string[],
   ) =>
     fetchJSON<TraceGroupSummary[]>(
-      `/api/v1/traces/groups${repeatedParam(
-        qs({ from, to, service, status, min_duration_us: minDurationUs, project_id: projectId || undefined }),
-        'exclude_operation',
-        excludeOperations,
-      )}`,
+      `/api/v1/traces/groups${qs({
+        from,
+        to,
+        service,
+        status,
+        min_duration_us: minDurationUs,
+        project_id: projectId || undefined,
+        exclude_operation: excludeOperations,
+      })}`,
     ),
 
   getOrphanSpans: (s: TraceHealthScope) =>
@@ -437,9 +444,17 @@ export const api = {
       `/api/v1/prompts${qs({ from, to, service, model })}`,
     ),
 
-  getPromptDetail: (from: string, to: string, name: string, model?: string, service?: string, status?: string, finishReason?: string) =>
+  getPromptDetail: (p: PromptDetailParams) =>
     fetchJSON<PromptRecord[]>(
-      `/api/v1/prompts/detail${qs({ from, to, name, model, service, status, finish_reason: finishReason })}`,
+      `/api/v1/prompts/detail${qs({
+        from: p.from,
+        to: p.to,
+        name: p.name,
+        model: p.model,
+        service: p.service,
+        status: p.status,
+        finish_reason: p.finishReason,
+      })}`,
     ),
 
   getSavedQueries: (projectId: number) =>
@@ -549,32 +564,18 @@ export const api = {
   getMetricInsights: (from: string, to: string, projectId = 0) =>
     fetchJSON<MetricInsightsResponse>(`/api/v1/metrics/insights${qs({ from, to, project_id: projectId || undefined })}`),
 
-  getMetricSeries: (
-    name: string,
-    from: string,
-    to: string,
-    labels?: Record<string, string>,
-    limit?: number,
-    projectId = 0,
-    groupBy?: string[],
-  ) => {
-    const params: Record<string, string | number | undefined> = {
-      name,
-      from,
-      to,
-      limit,
-      project_id: projectId || undefined,
-      group_by: groupBy && groupBy.length > 0 ? groupBy.join(',') : undefined,
-    }
-    let query = qs(params)
-    if (labels && Object.keys(labels).length > 0) {
-      const labelParts = Object.entries(labels)
-        .map(([k, v]) => `label[${encodeURIComponent(k)}]=${encodeURIComponent(v)}`)
-        .join('&')
-      query = query ? `${query}&${labelParts}` : `?${labelParts}`
-    }
-    return fetchJSON<MetricSeriesResponse>(`/api/v1/metrics/series${query}`)
-  },
+  getMetricSeries: (p: MetricSeriesParams) =>
+    fetchJSON<MetricSeriesResponse>(
+      `/api/v1/metrics/series${qs({
+        name: p.name,
+        from: p.from,
+        to: p.to,
+        limit: p.limit,
+        project_id: p.projectId || undefined,
+        group_by: p.groupBy && p.groupBy.length > 0 ? p.groupBy.join(',') : undefined,
+        ...labelParams(p.labels),
+      })}`,
+    ),
 
   getMetricTotals: (
     name: string,
@@ -583,34 +584,35 @@ export const api = {
     groupBy: string[],
     projectId = 0,
     labels?: Record<string, string>,
-  ) => {
-    let query = qs({
-      name,
-      from,
-      to,
-      project_id: projectId || undefined,
-      group_by: groupBy.length > 0 ? groupBy.join(',') : undefined,
-    })
-    query += labelQuery(labels, query)
-    return fetchJSON<MetricTotalsResponse>(`/api/v1/metrics/totals${query}`)
-  },
+  ) =>
+    fetchJSON<MetricTotalsResponse>(
+      `/api/v1/metrics/totals${qs({
+        name,
+        from,
+        to,
+        project_id: projectId || undefined,
+        group_by: groupBy.length > 0 ? groupBy.join(',') : undefined,
+        ...labelParams(labels),
+      })}`,
+    ),
 
-  getLogs: (params: LogsParams) => {
-    const base = qs({
-      project_id: params.projectId || undefined,
-      trace_id: params.traceId,
-      span_id: params.spanId,
-      severity: params.severity,
-      service: params.service,
-      search: params.search,
-      from: params.from,
-      to: params.to,
-      limit: params.limit,
-      offset: params.offset,
-      order: params.order === 'asc' ? 'asc' : undefined,
-    })
-    return fetchJSON<LogsResponse>(`/api/v1/logs${base}${labelQuery(params.labels, base)}`)
-  },
+  getLogs: (params: LogsParams) =>
+    fetchJSON<LogsResponse>(
+      `/api/v1/logs${qs({
+        project_id: params.projectId || undefined,
+        trace_id: params.traceId,
+        span_id: params.spanId,
+        severity: params.severity,
+        service: params.service,
+        search: params.search,
+        from: params.from,
+        to: params.to,
+        limit: params.limit,
+        offset: params.offset,
+        order: params.order === 'asc' ? 'asc' : undefined,
+        ...labelParams(params.labels),
+      })}`,
+    ),
 
   getLogsHistogram: (params: Pick<LogsParams, 'from' | 'to' | 'severity' | 'service' | 'search' | 'projectId'>) =>
     fetchJSON<LogsHistogramResponse>(

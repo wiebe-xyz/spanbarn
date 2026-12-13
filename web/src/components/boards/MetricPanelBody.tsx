@@ -25,15 +25,13 @@ export function MetricPanelBody({ projectId, metric, win, tick }: Props): ReactE
     // eslint-disable-next-line react-hooks/set-state-in-effect -- data fetching is a valid effect pattern
     setError(null)
     api
-      .getMetricSeries(
-        metric.name,
-        new Date(win.fromMs).toISOString(),
-        new Date(win.toMs).toISOString(),
-        undefined,
-        undefined,
+      .getMetricSeries({
+        name: metric.name,
+        from: new Date(win.fromMs).toISOString(),
+        to: new Date(win.toMs).toISOString(),
         projectId,
-        metric.groupBy,
-      )
+        groupBy: metric.groupBy,
+      })
       .then((r) => { if (!cancelled) setResp(r ?? null) })
       .catch((e: unknown) => { if (!cancelled) setError(e instanceof Error ? e.message : 'Query failed') })
     return () => { cancelled = true }
