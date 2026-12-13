@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/trace"
 
 	"github.com/wiebe-xyz/spanbarn/internal/repository"
 	"github.com/wiebe-xyz/spanbarn/internal/repository/engine"
@@ -221,15 +220,14 @@ func (w *RetentionWorker) RunOnce(ctx context.Context) error {
 
 	now := time.Now().UTC()
 	cfg := w.applyDiskPressure(ctx, w.effectiveConfig())
-	cut := newCycleCutoffs(now, cfg)
-	var st cycleStats
+	c := newCycle(cfg, now, span)
 
 	w.reportRollupStalls(ctx, now)
 
-	w.warnOnLargeBacklog(cut.interesting)
+	w.warnOnLargeBacklog(c.cut.interesting)
 	err := ctx.Err()
 	if err == nil {
-		err = w.runPhases(ctx, span, cfg, cut, &st)
+		err = w.runPhases(ctx, c)
 	}
 	if err != nil {
 		if stopped(err) {
@@ -238,10 +236,10 @@ func (w *RetentionWorker) RunOnce(ctx context.Context) error {
 		return err
 	}
 
-	span.SetAttributes(st.attributes()...)
+	span.SetAttributes(c.stats.attributes()...)
 	span.SetAttributes(calls.Attributes()...)
-	w.logger.Info("retention cycle complete", st.logArgs()...)
-	w.recordCycle(&st)
+	w.logger.Info("retention cycle complete", c.stats.logArgs()...)
+	w.recordCycle(&c.stats)
 	return nil
 }
 
@@ -264,13 +262,13 @@ func (w *RetentionWorker) warnOnLargeBacklog(cutoff time.Time) {
 // capped at maxSpansPerCycle total to bound write-lock hold time. The write
 // mutex is held only for the duration of one batch, then released for
 // cfg.BatchYield so the span-insert worker can drain the Redis queue.
-func (w *RetentionWorker) drainOldSpans(ctx context.Context, span trace.Span, cfg Config, cutoff time.Time, st *cycleStats) error {
+func (w *RetentionWorker) drainOldSpans(ctx context.Context, c *cycle) error {
 	for {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 
-		batch, err := w.repo.GetSpansForAggregation(cutoff, defaultBatchSize)
+		batch, err := w.repo.GetSpansForAggregation(c.cut.interesting, defaultBatchSize)
 		if err != nil {
 			return err
 		}
@@ -279,18 +277,18 @@ func (w *RetentionWorker) drainOldSpans(ctx context.Context, span trace.Span, cf
 		}
 
 		var batchErr error
-		w.lockBatch(ctx, cfg.BatchYield, func() {
-			batchErr = w.sampleAndDeleteInParts(ctx, cfg, batch, st)
+		w.lockBatch(ctx, c.cfg.BatchYield, func() {
+			batchErr = w.sampleAndDeleteInParts(ctx, c, batch)
 		})
 		if batchErr != nil {
-			markOutcome(span, batchErr)
+			markOutcome(c.span, batchErr)
 			return batchErr
 		}
 		if len(batch) < defaultBatchSize {
 			return nil
 		}
-		if st.spansDeleted >= maxSpansPerCycle {
-			st.backlogRemains = true
+		if c.stats.spansDeleted >= maxSpansPerCycle {
+			c.stats.backlogRemains = true
 			return nil
 		}
 	}
@@ -301,8 +299,9 @@ func (w *RetentionWorker) drainOldSpans(ctx context.Context, span trace.Span, cf
 // batch. A durable span is one the ingest floor kept as an operation's clean
 // example; copying it keeps that trace readable until the error cutoff, matching
 // its trace summary. A span that is both error/slow and durable is copied once.
-func (w *RetentionWorker) sampleAndDelete(ctx context.Context, cfg Config, batch []repository.Span, st *cycleStats) error {
-	samples, skipped := w.samplesOf(cfg, batch)
+func (w *RetentionWorker) sampleAndDelete(ctx context.Context, c *cycle, batch []repository.Span) error {
+	st := &c.stats
+	samples, skipped := w.samplesOf(c.cfg, batch)
 	st.slowSamplesSkipped += skipped
 	if len(samples) > 0 {
 		if err := w.repo.InsertErrorSamples(samples); err != nil {
@@ -328,8 +327,9 @@ func (w *RetentionWorker) sampleAndDelete(ctx context.Context, cfg Config, batch
 
 // purgeSpanDerived deletes the data derived from spans once it ages out:
 // boring spans, trace summaries, error samples, aggregates, metrics and rollups.
-func (w *RetentionWorker) purgeSpanDerived(ctx context.Context, cfg Config, cut cycleCutoffs, st *cycleStats) error {
+func (w *RetentionWorker) purgeSpanDerived(ctx context.Context, c *cycle) error {
 	var err error
+	cut, st := c.cut, &c.stats
 
 	// Fast boring-span cleanup: delete sampled-boring spans whose stamped
 	// expires_at has passed. Classification writes expires_at (= ingested_at +
@@ -369,20 +369,21 @@ func (w *RetentionWorker) purgeSpanDerived(ctx context.Context, cfg Config, cut 
 	if st.metricsDeleted, err = w.repo.DeleteMetricsOlderThan(ctx, cut.metrics); err != nil {
 		return err
 	}
-	return w.deleteAllRollupTiers(ctx, cfg, cut.now, maxRollupRowsPerCycle, st)
+	return w.deleteAllRollupTiers(ctx, c, maxRollupRowsPerCycle)
 }
 
 // purgeHousekeeping deletes aged logs, prompt records, E2E users and web
 // sessions, then enforces the per-project retention caps.
-func (w *RetentionWorker) purgeHousekeeping(ctx context.Context, cut cycleCutoffs, st *cycleStats) error {
+func (w *RetentionWorker) purgeHousekeeping(ctx context.Context, c *cycle) error {
 	var err error
+	cut, st := c.cut, &c.stats
 	if st.logsDeleted, err = w.repo.DeleteLogsOlderThan(ctx, cut.logs, cut.errorLogs); err != nil {
 		return err
 	}
 	if st.promptsDeleted, st.promptBacklogRemains, err = w.repo.DeletePromptRecordsOlderThanLimited(ctx, cut.prompts, maxPromptRowsPerCycle); err != nil {
 		return err
 	}
-	if err := w.expireShards(ctx, cut, st); err != nil {
+	if err := w.expireShards(ctx, c); err != nil {
 		return err
 	}
 	if st.e2eUsersDeleted, err = w.repo.DeleteExpiredE2EUsers(cut.now); err != nil {

@@ -25,7 +25,8 @@ type shardReclaimer interface {
 // expireShards retires the shard files past their family's window and
 // deletes the ones retiring long enough. Rows the families wrote to main
 // before their shards keep expiring through the row deletes.
-func (w *RetentionWorker) expireShards(ctx context.Context, cut cycleCutoffs, st *cycleStats) error {
+func (w *RetentionWorker) expireShards(ctx context.Context, c *cycle) error {
+	cut, st := c.cut, &c.stats
 	e, ok := w.repo.(shardExpirer)
 	if !ok {
 		return nil

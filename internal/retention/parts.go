@@ -20,12 +20,12 @@ const retentionPart = 1000
 // A part deletes every span up to its highest id, as the whole batch did; the
 // last part ends at the batch's highest id, so the parts delete what the batch
 // did.
-func (w *RetentionWorker) sampleAndDeleteInParts(ctx context.Context, cfg Config, batch []repository.Span, st *cycleStats) error {
+func (w *RetentionWorker) sampleAndDeleteInParts(ctx context.Context, c *cycle, batch []repository.Span) error {
 	for _, part := range spanParts(batch, retentionPart) {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := w.sampleAndDelete(ctx, cfg, part, st); err != nil {
+		if err := w.sampleAndDelete(ctx, c, part); err != nil {
 			return err
 		}
 	}
