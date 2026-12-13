@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -33,23 +32,15 @@ func (s *QueryService) SearchTraces(ctx context.Context, filter TraceSearchFilte
 
 	excluded := s.withSavedExclusions(filter)
 
-	sf := repository.SpanFilter{
-		ProjectID:         filter.ProjectID,
-		Service:           filter.Service,
-		Operation:         filter.Operation,
-		Status:            filter.Status,
-		MinDuration:       filter.MinDurationUs,
-		RootOnly:          filter.RootOnly,
-		SortErrorsFirst:   filter.SortErrorsFirst,
-		ExcludeOperations: excluded,
-		HasRoot:           filter.HasRoot,
-		HasOrphans:        filter.HasOrphans,
-		Expr:              filter.Expr,
-		From:              filter.From,
-		To:                filter.To,
-		Limit:             limit,
-		Offset:            filter.Offset,
-	}
+	sf := filter.toSpanFilter(excluded)
+	sf.Operation = filter.Operation
+	sf.RootOnly = filter.RootOnly
+	sf.SortErrorsFirst = filter.SortErrorsFirst
+	sf.HasRoot = filter.HasRoot
+	sf.HasOrphans = filter.HasOrphans
+	sf.Expr = filter.Expr
+	sf.Limit = limit
+	sf.Offset = filter.Offset
 
 	rows, err := s.repo.SearchTraceSummaries(sf, filter.MinSpans)
 	if err != nil {
@@ -94,27 +85,19 @@ func (s *QueryService) ListTraceGroups(ctx context.Context, filter TraceSearchFi
 	var grain time.Duration
 	filter.From, filter.To, grain = snapRange(filter.From, filter.To)
 	env := environmentOf(ctx)
-	key := fmt.Sprintf("tracegroups:%d:%q:%q:%d:%q:%d:%d:%q", filter.ProjectID, filter.Service, filter.Status,
-		filter.MinDurationUs, strings.Join(filter.ExcludeOperations, ","), filter.From.Unix(), filter.To.Unix(), env)
+	// The saved exclusions are part of the key: a project that adds one reads
+	// different groups from the same request.
+	excluded := s.withSavedExclusions(filter)
+	key := filter.cacheKey(env, excluded)
 	filter.Environment = env
 	return readCached(ctx, s.cache, key, grain, func(ctx context.Context) ([]TraceGroupSummary, error) {
-		return s.listTraceGroupsUncached(ctx, filter)
+		return s.listTraceGroupsUncached(ctx, filter, excluded)
 	})
 }
 
-func (s *QueryService) listTraceGroupsUncached(ctx context.Context, filter TraceSearchFilter) ([]TraceGroupSummary, error) {
-	excluded := s.withSavedExclusions(filter)
-
-	sf := repository.SpanFilter{
-		ProjectID:         filter.ProjectID,
-		Service:           filter.Service,
-		Status:            filter.Status,
-		MinDuration:       filter.MinDurationUs,
-		Environment:       filter.Environment,
-		ExcludeOperations: excluded,
-		From:              filter.From,
-		To:                filter.To,
-	}
+func (s *QueryService) listTraceGroupsUncached(ctx context.Context, filter TraceSearchFilter, excluded []string) ([]TraceGroupSummary, error) {
+	sf := filter.toSpanFilter(excluded)
+	sf.Environment = filter.Environment
 
 	if strings.EqualFold(filter.Status, "error") {
 		return s.listErrorTraceGroups(ctx, sf)
