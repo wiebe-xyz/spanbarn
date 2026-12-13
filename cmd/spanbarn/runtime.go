@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/wiebe-xyz/spanbarn/internal/aggregation"
@@ -169,6 +170,23 @@ func retentionConfigFrom(cfg config.Config) retention.Config {
 		TargetFraction: float64(cfg.Retention.DiskTargetPct) / 100,
 		BallastBytes:   int64(cfg.Retention.BallastMB) << 20,
 	}
+}
+
+// wireRetention starts what both the standalone and the writer bootstrap run to
+// keep the database inside its windows: the retention worker on retentionRepo,
+// and the metric and span rollup compactors on compactRepo, all on ctx. It
+// returns the worker for its storage stats. The two repositories differ per
+// mode (the writer gives retention a longer query timeout), so the caller
+// builds them.
+func wireRetention(ctx context.Context, wg *sync.WaitGroup, cfg config.Config, logger *slog.Logger, retentionRepo, compactRepo *repository.Repository) *retention.RetentionWorker {
+	warnObsoleteRetentionEnv(cfg, logger)
+	retentionWorker := retention.NewRetentionWorker(retentionRepo, retentionConfigFrom(cfg), logger)
+	safeGo("retention", wg, func() { retentionWorker.Run(ctx) })
+	compactor := newRollupCompactor(compactRepo, cfg, logger)
+	safeGo("rollup-compactor", wg, func() { compactor.Run(ctx) })
+	spanCompactor := newSpanRollupCompactor(compactRepo, cfg, logger)
+	safeGo("span-rollup-compactor", wg, func() { spanCompactor.Run(ctx) })
+	return retentionWorker
 }
 
 // newRollupCompactor builds the metric rollup compactor for the standalone and

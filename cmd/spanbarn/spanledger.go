@@ -6,8 +6,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/wiebe-xyz/spanbarn/internal/config"
 	"github.com/wiebe-xyz/spanbarn/internal/model"
+	"github.com/wiebe-xyz/spanbarn/internal/queue"
+	"github.com/wiebe-xyz/spanbarn/internal/repository"
+	"github.com/wiebe-xyz/spanbarn/internal/service"
 	"github.com/wiebe-xyz/spanbarn/internal/spanledger"
+	"github.com/wiebe-xyz/spanbarn/internal/worker"
 )
 
 const (
@@ -67,3 +72,34 @@ func waitSpanLedgerRetry(ctx context.Context) {
 	case <-time.After(spanLedgerRetryWait):
 	}
 }
+
+// writerSpanLedger is the writer's whole share of the span ledger in one place:
+// the tally of the spans its worker stores, the reports of that tally, the
+// consumer that stores the rows on the queue (the readers' reports and the
+// counts sent with each batch ack), and the watch that compares the two sides.
+type writerSpanLedger struct {
+	finish func()
+}
+
+// startWriterSpanLedger counts rw's batches and starts the consumer and the
+// watch on ctx. The reports run on their own context, so they outlive ctx
+// through the drain; Flush ends them.
+func startWriterSpanLedger(ctx context.Context, wg *sync.WaitGroup, rw *worker.RedisWorker, repo, queryRepo *repository.Repository, writeQueue *queue.RedisQueue, cfg config.Config, logger *slog.Logger) *writerSpanLedger {
+	tally := spanledger.New()
+	rw.SetLedger(tally)
+	finish := startSpanLedgerReports(tally, func(_ context.Context, rows []model.SpanLedgerRow) error {
+		return repo.AddSpanLedgerRows(rows)
+	}, logger)
+	safeGo("span-ledger-consumer", wg, func() { runSpanLedgerConsumer(ctx, writeQueue.SpanLedger(), repo, logger) })
+	watch := service.NewSpanLedgerWatch(queryRepo, writeQueue.Len, logger)
+	watch.SetQueueWindow(func(bucket time.Time) service.QueueWindow {
+		return service.QueueWindow(writeQueue.Window(bucket))
+	})
+	watch.SetRecheck(time.Duration(cfg.SpanLedgerRecheckMinutes) * time.Minute)
+	safeGo("span-ledger-watch", wg, func() { watch.Run(ctx) })
+	return &writerSpanLedger{finish: finish}
+}
+
+// Flush stops the reports and makes the last one. Call it once the worker has
+// stopped, so the tally is complete.
+func (l *writerSpanLedger) Flush() { l.finish() }

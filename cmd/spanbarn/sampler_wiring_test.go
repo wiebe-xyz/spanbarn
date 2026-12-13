@@ -15,6 +15,14 @@ import (
 // serves no OTLP.
 var otlpServingModes = []string{"runStandalone", "runReaderMode", "runIngestMode"}
 
+// modeStructs names the type whose methods carry a run mode's startup steps,
+// for the modes that split runX into steps. The wiring checks read the run
+// function and those methods together.
+var modeStructs = map[string]string{
+	"runStandalone": "standaloneMode",
+	"runWriterMode": "writerMode",
+}
+
 // TestEveryOTLPModeWiresTheSampler pins the wiring that nothing else checks.
 //
 // Sampling lives in tracebuffer.TraceBuffer, and a mode opts into it by passing
@@ -34,8 +42,8 @@ func TestEveryOTLPModeWiresTheSampler(t *testing.T) {
 	const samplerWiringCall = "WithTraceBuffer"
 
 	for _, mode := range otlpServingModes {
-		fn := findFunc(files, mode)
-		if fn == nil {
+		fn := findMode(files, mode)
+		if len(fn) == 0 {
 			t.Fatalf("run mode %s not found in package main — if it was renamed or removed, update otlpServingModes", mode)
 		}
 		if !bodyCalls(fn, samplerWiringCall) {
@@ -51,8 +59,8 @@ func TestEveryOTLPModeWiresTheSampler(t *testing.T) {
 func TestWriterModeServesNoOTLP(t *testing.T) {
 	files := parsePackage(t)
 
-	fn := findFunc(files, "runWriterMode")
-	if fn == nil {
+	fn := findMode(files, "runWriterMode")
+	if len(fn) == 0 {
 		t.Skip("runWriterMode not found")
 	}
 	if bodyCalls(fn, "NewTraceBuffer") || bodyCalls(fn, "newTraceBuffer") {
@@ -61,19 +69,21 @@ func TestWriterModeServesNoOTLP(t *testing.T) {
 
 	// It must still pass a nil ingest handler to the server constructor.
 	var passesNilIngest bool
-	ast.Inspect(fn, func(n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
-		if !ok || !calleeName(call, "NewServerWithQuery") {
-			return true
-		}
-		// signature: NewServerWithQuery(cfg, ingestHandler, querySvc, sessions, logger, opts...)
-		if len(call.Args) >= 2 {
-			if id, ok := call.Args[1].(*ast.Ident); ok && id.Name == "nil" {
-				passesNilIngest = true
+	for _, decl := range fn {
+		ast.Inspect(decl, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok || !calleeName(call, "NewServerWithQuery") {
+				return true
 			}
-		}
-		return true
-	})
+			// signature: NewServerWithQuery(cfg, ingestHandler, querySvc, sessions, logger, opts...)
+			if len(call.Args) >= 2 {
+				if id, ok := call.Args[1].(*ast.Ident); ok && id.Name == "nil" {
+					passesNilIngest = true
+				}
+			}
+			return true
+		})
+	}
 	if !passesNilIngest {
 		t.Error("runWriterMode now passes a non-nil ingest handler: it accepts spans, so it must " +
 			"also wire api.WithTraceBuffer — add it to otlpServingModes")
@@ -104,27 +114,65 @@ func parsePackage(t *testing.T) []*ast.File {
 	return files
 }
 
-func findFunc(files []*ast.File, name string) *ast.FuncDecl {
+// findMode returns the run function of a mode plus, for a mode that split its
+// startup into steps, every method of its mode struct. It returns nil when the
+// run function does not exist.
+func findMode(files []*ast.File, name string) []*ast.FuncDecl {
+	var decls []*ast.FuncDecl
 	for _, file := range files {
 		for _, decl := range file.Decls {
-			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Name.Name == name && fn.Recv == nil {
-				return fn
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok {
+				continue
+			}
+			if fn.Recv == nil && fn.Name.Name == name {
+				decls = append(decls, fn)
 			}
 		}
 	}
-	return nil
+	if len(decls) == 0 {
+		return nil
+	}
+	if typeName, ok := modeStructs[name]; ok {
+		for _, file := range files {
+			for _, decl := range file.Decls {
+				if fn, ok := decl.(*ast.FuncDecl); ok && receiverType(fn) == typeName {
+					decls = append(decls, fn)
+				}
+			}
+		}
+	}
+	return decls
 }
 
-// bodyCalls reports whether fn's body contains a call whose callee name matches.
-func bodyCalls(fn *ast.FuncDecl, name string) bool {
+// receiverType is the bare type name of a method's receiver, or "".
+func receiverType(fn *ast.FuncDecl) string {
+	if fn.Recv == nil || len(fn.Recv.List) == 0 {
+		return ""
+	}
+	t := fn.Recv.List[0].Type
+	if star, ok := t.(*ast.StarExpr); ok {
+		t = star.X
+	}
+	if id, ok := t.(*ast.Ident); ok {
+		return id.Name
+	}
+	return ""
+}
+
+// bodyCalls reports whether any of the declarations contains a call whose
+// callee name matches.
+func bodyCalls(decls []*ast.FuncDecl, name string) bool {
 	found := false
-	ast.Inspect(fn, func(n ast.Node) bool {
-		if call, ok := n.(*ast.CallExpr); ok && calleeName(call, name) {
-			found = true
-			return false
-		}
-		return true
-	})
+	for _, fn := range decls {
+		ast.Inspect(fn, func(n ast.Node) bool {
+			if call, ok := n.(*ast.CallExpr); ok && calleeName(call, name) {
+				found = true
+				return false
+			}
+			return true
+		})
+	}
 	return found
 }
 
