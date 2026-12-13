@@ -74,6 +74,35 @@ func (a *aggStats) foldSpanFallback(rate float64, count, errorCount int64, w rep
 	}
 }
 
+// percentiles averages the folded percentile sums, each row weighted by
+// mixWeight. They are zero while no row carried percentile data.
+func (a *aggStats) percentiles() (p50, p95, p99 int64) {
+	if a.aggCount > 0 {
+		p50 = a.aggP50Sum / a.aggCount
+		p95 = a.aggP95Sum / a.aggCount
+		p99 = a.aggP99Sum / a.aggCount
+	}
+	return p50, p95, p99
+}
+
+// errorRate is the share of errors in the estimated span population.
+func (a *aggStats) errorRate() float64 {
+	if a.effective > 0 {
+		return float64(a.errorCount) / float64(a.effective)
+	}
+	return 0
+}
+
+// statsFor returns the stats entry for key, creating it when missing.
+func statsFor[K comparable](m map[K]*aggStats, key K) *aggStats {
+	st := m[key]
+	if st == nil {
+		st = &aggStats{}
+		m[key] = st
+	}
+	return st
+}
+
 // narrowFallback clamps `from` to be no earlier than now-spanFallbackWindow.
 // If `to` is older than that window, returns ok=false so the caller can skip
 // the raw-span query entirely.
@@ -139,16 +168,6 @@ func (s *QueryService) listServicesUncached(ctx context.Context, projectID int64
 	return serviceSummaries(merged), nil
 }
 
-// statsFor returns the stats entry for key, creating it when missing.
-func statsFor(m map[string]*aggStats, key string) *aggStats {
-	st := m[key]
-	if st == nil {
-		st = &aggStats{}
-		m[key] = st
-	}
-	return st
-}
-
 // foldRecentServiceStats adds the not yet persisted window into merged, from
 // the in-memory accumulator or, without one, from the raw spans.
 func (s *QueryService) foldRecentServiceStats(merged map[string]*aggStats, rates *opRates, projectID int64, env, kind string, from, to time.Time) {
@@ -177,24 +196,12 @@ func (s *QueryService) foldRecentServiceStats(merged map[string]*aggStats, rates
 func serviceSummaries(merged map[string]*aggStats) []ServiceSummary {
 	result := make([]ServiceSummary, 0, len(merged))
 	for svc, ms := range merged {
-		effective := ms.effective
-		var errorRate float64
-		if effective > 0 {
-			errorRate = float64(ms.errorCount) / float64(effective)
-		}
-
-		var p50, p95, p99 int64
-		if ms.aggCount > 0 {
-			p50 = ms.aggP50Sum / ms.aggCount
-			p95 = ms.aggP95Sum / ms.aggCount
-			p99 = ms.aggP99Sum / ms.aggCount
-		}
-
+		p50, p95, p99 := ms.percentiles()
 		result = append(result, ServiceSummary{
 			Service:    svc,
-			SpanCount:  effective,
+			SpanCount:  ms.effective,
 			ErrorCount: ms.errorCount,
-			ErrorRate:  errorRate,
+			ErrorRate:  ms.errorRate(),
 			P50Us:      p50,
 			P95Us:      p95,
 			P99Us:      p99,
@@ -233,71 +240,26 @@ func (s *QueryService) ListOperations(ctx context.Context, projectID int64, serv
 			return nil, err
 		}
 
-		type opKey struct {
-			operation, resource, kind string
-		}
 		rates := s.newOpRates(ctx, projectID)
 		byOp := make(map[opKey]*aggStats)
 		for _, a := range aggs {
-			k := opKey{a.Operation, a.Resource, a.Kind}
-			st, ok := byOp[k]
-			if !ok {
-				st = &aggStats{}
-				byOp[k] = st
-			}
-			st.foldAggregate(rates.rate(a.Operation), a)
+			statsFor(byOp, opKey{a.Operation, a.Resource, a.Kind}).foldAggregate(rates.rate(a.Operation), a)
 		}
 
 		if fbFrom, ok := narrowFallback(from, to); ok {
-			if s.accumulator != nil {
-				for _, a := range s.accumulator.QueryRecent(repository.AggregateFilter{
-					ProjectID: projectID, Environment: env, Service: service, Kind: kind, From: fbFrom, To: to,
-				}) {
-					k := opKey{CollapseParamLists(a.Operation), CollapseParamLists(a.Resource), a.Kind}
-					st := byOp[k]
-					if st == nil {
-						st = &aggStats{}
-						byOp[k] = st
-					}
-					st.foldAggregate(rates.rate(a.Operation), a)
-				}
-			} else if env == "" { // the raw-span tail does not split by environment
-				spanStats, err := s.repo.QueryOperationStatsFromSpans(projectID, service, fbFrom, to, kind)
-				if err != nil {
-					s.logger.Warn("failed to query operation stats from spans", "error", err)
-				}
-				for _, ss := range spanStats {
-					k := opKey{CollapseParamLists(ss.Operation), CollapseParamLists(ss.Resource), ss.Kind}
-					st := byOp[k]
-					if st == nil {
-						st = &aggStats{}
-						byOp[k] = st
-					}
-					st.foldSpanFallback(rates.rate(ss.Operation), ss.Count, ss.ErrorCount, ss.Weights, ss.P50Us, ss.P95Us, ss.P99Us)
-				}
-			}
+			s.foldRecentOperationStats(byOp, rates, projectID, env, service, kind, fbFrom, to)
 		}
 
 		result := make([]OperationSummary, 0, len(byOp))
 		for k, st := range byOp {
-			effective := st.effective
-			var errorRate float64
-			if effective > 0 {
-				errorRate = float64(st.errorCount) / float64(effective)
-			}
-			var p50, p95, p99 int64
-			if st.aggCount > 0 {
-				p50 = st.aggP50Sum / st.aggCount
-				p95 = st.aggP95Sum / st.aggCount
-				p99 = st.aggP99Sum / st.aggCount
-			}
+			p50, p95, p99 := st.percentiles()
 			result = append(result, OperationSummary{
 				Operation:  k.operation,
 				Resource:   k.resource,
 				Kind:       k.kind,
-				SpanCount:  effective,
+				SpanCount:  st.effective,
 				ErrorCount: st.errorCount,
-				ErrorRate:  errorRate,
+				ErrorRate:  st.errorRate(),
 				P50Us:      p50,
 				P95Us:      p95,
 				P99Us:      p99,
@@ -312,6 +274,36 @@ func (s *QueryService) ListOperations(ctx context.Context, projectID int64, serv
 	})
 }
 
+// opKey identifies one operation in a service's operation list.
+type opKey struct {
+	operation, resource, kind string
+}
+
+// foldRecentOperationStats adds the not yet persisted window into byOp, from
+// the in-memory accumulator or, without one, from the raw spans. The raw-span
+// tail does not split by environment, so a scoped read leaves it out.
+func (s *QueryService) foldRecentOperationStats(byOp map[opKey]*aggStats, rates *opRates, projectID int64, env, service, kind string, from, to time.Time) {
+	if s.accumulator != nil {
+		for _, a := range s.accumulator.QueryRecent(repository.AggregateFilter{
+			ProjectID: projectID, Environment: env, Service: service, Kind: kind, From: from, To: to,
+		}) {
+			statsFor(byOp, opKey{CollapseParamLists(a.Operation), CollapseParamLists(a.Resource), a.Kind}).foldAggregate(rates.rate(a.Operation), a)
+		}
+		return
+	}
+	if env != "" {
+		return
+	}
+	spanStats, err := s.repo.QueryOperationStatsFromSpans(projectID, service, from, to, kind)
+	if err != nil {
+		s.logger.Warn("failed to query operation stats from spans", "error", err)
+	}
+	for _, ss := range spanStats {
+		statsFor(byOp, opKey{CollapseParamLists(ss.Operation), CollapseParamLists(ss.Resource), ss.Kind}).
+			foldSpanFallback(rates.rate(ss.Operation), ss.Count, ss.ErrorCount, ss.Weights, ss.P50Us, ss.P95Us, ss.P99Us)
+	}
+}
+
 // foldTimeseriesTail adds the window's newest minutes, which the stored
 // aggregates do not hold yet, to byBucket: the in-memory accumulator, or the
 // raw spans where no accumulator is wired. The raw-span tail does not split by
@@ -322,13 +314,7 @@ func (s *QueryService) foldTimeseriesTail(byBucket map[time.Time]*aggStats, rate
 			for _, a := range s.accumulator.QueryRecent(repository.AggregateFilter{
 				ProjectID: projectID, Environment: env, Service: svcName, Operation: operation, From: fbFrom, To: to,
 			}) {
-				b := a.Bucket.Truncate(interval)
-				st := byBucket[b]
-				if st == nil {
-					st = &aggStats{}
-					byBucket[b] = st
-				}
-				st.foldAggregate(rates.rate(a.Operation), a)
+				statsFor(byBucket, a.Bucket.Truncate(interval)).foldAggregate(rates.rate(a.Operation), a)
 			}
 		} else if env == "" { // the raw-span tail does not split by environment
 			spanBuckets, err := s.repo.QuerySpanTimeseries(projectID, svcName, operation, fbFrom, to, int64(interval.Seconds()))
@@ -336,13 +322,8 @@ func (s *QueryService) foldTimeseriesTail(byBucket map[time.Time]*aggStats, rate
 				s.logger.Warn("failed to query span timeseries", "error", err)
 			}
 			for _, sb := range spanBuckets {
-				b := sb.Bucket.Truncate(interval)
-				st := byBucket[b]
-				if st == nil {
-					st = &aggStats{}
-					byBucket[b] = st
-				}
-				st.foldSpanFallback(rates.rate(operation), sb.Count, sb.ErrorCount, sb.Weights, sb.P50Us, sb.P95Us, sb.P99Us)
+				statsFor(byBucket, sb.Bucket.Truncate(interval)).
+					foldSpanFallback(rates.rate(operation), sb.Count, sb.ErrorCount, sb.Weights, sb.P50Us, sb.P95Us, sb.P99Us)
 			}
 		}
 	}
@@ -387,25 +368,14 @@ func (s *QueryService) GetTimeseries(ctx context.Context, projectID int64, svcNa
 		rates := s.newOpRates(ctx, projectID)
 		byBucket := make(map[time.Time]*aggStats)
 		for _, a := range aggs {
-			b := a.Bucket.Truncate(interval)
-			st, ok := byBucket[b]
-			if !ok {
-				st = &aggStats{}
-				byBucket[b] = st
-			}
-			st.foldAggregate(rates.rate(a.Operation), a)
+			statsFor(byBucket, a.Bucket.Truncate(interval)).foldAggregate(rates.rate(a.Operation), a)
 		}
 
 		s.foldTimeseriesTail(byBucket, rates, env, projectID, svcName, operation, from, to, interval)
 
 		result := make([]TimeseriesBucket, 0, len(byBucket))
 		for b, st := range byBucket {
-			var p50, p95, p99 int64
-			if st.aggCount > 0 {
-				p50 = st.aggP50Sum / st.aggCount
-				p95 = st.aggP95Sum / st.aggCount
-				p99 = st.aggP99Sum / st.aggCount
-			}
+			p50, p95, p99 := st.percentiles()
 			result = append(result, TimeseriesBucket{
 				Bucket:     b,
 				Count:      st.effective,
