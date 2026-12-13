@@ -25,11 +25,14 @@ func TestEveryModeThatStartsSpanRollupsFlushesThemOnStop(t *testing.T) {
 			if !ok || fn.Recv != nil || fn.Name.Name == "newSpanRollups" {
 				continue
 			}
-			if !bodyCalls(fn, "newSpanRollups") {
+			// A mode that split its startup into steps is read together with
+			// the methods of its mode struct.
+			unit := findMode(files, fn.Name.Name)
+			if !bodyCalls(unit, "newSpanRollups") {
 				continue
 			}
 			checked++
-			if !bodyCalls(fn, "flushSpanRollupsOnStop") {
+			if !bodyCalls(unit, "flushSpanRollupsOnStop") {
 				t.Errorf("%s starts span rollups with newSpanRollups but never calls flushSpanRollupsOnStop: "+
 					"the rollups held in memory at shutdown are lost", fn.Name.Name)
 			}

@@ -16,14 +16,13 @@ import (
 	"github.com/wiebe-xyz/spanbarn/internal/api"
 	"github.com/wiebe-xyz/spanbarn/internal/auth"
 	"github.com/wiebe-xyz/spanbarn/internal/config"
-	"github.com/wiebe-xyz/spanbarn/internal/model"
 	"github.com/wiebe-xyz/spanbarn/internal/queue"
 	"github.com/wiebe-xyz/spanbarn/internal/releasemark"
-	"github.com/wiebe-xyz/spanbarn/internal/retention"
+	"github.com/wiebe-xyz/spanbarn/internal/repository"
+	"github.com/wiebe-xyz/spanbarn/internal/repository/engine"
 	"github.com/wiebe-xyz/spanbarn/internal/sampling"
 	"github.com/wiebe-xyz/spanbarn/internal/selfmetrics"
 	"github.com/wiebe-xyz/spanbarn/internal/service"
-	"github.com/wiebe-xyz/spanbarn/internal/spanledger"
 	"github.com/wiebe-xyz/spanbarn/internal/tracebuffer"
 	"github.com/wiebe-xyz/spanbarn/internal/worker"
 )
@@ -48,130 +47,222 @@ func runWriterMode(cfg config.Config, logger *slog.Logger) error {
 	logger.Info("starting in writer mode", "redis_queue", cfg.RedisQueueURL)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
+	w := &writerMode{cfg: cfg, logger: logger, ctx: ctx}
+	// Cleanups run in reverse order of acquisition, as the defers they replace did.
+	defer w.cleanup.run()
+	w.cleanup.add(stop)
 
-	// Step 1: health endpoint up immediately so startup probes pass during migrations.
-	mux := http.NewServeMux()
-	// Readiness turns true once the API is wired (step 4). Startup can take
-	// minutes (migrations, the one-time spans cut-over), and a Ready pod before
-	// then would let a rollout finish while every API route still 404s. It
-	// turns false again when shutdown starts.
-	var probes api.WriterProbes
-	probes.Register(mux)
+	w.startHealth()
+	if err := w.openDatabases(); err != nil {
+		return err
+	}
+	w.wireAPI()
+	if err := w.connectQueue(); err != nil {
+		return err
+	}
+	w.startAggregation()
+	w.startSchedulers()
+	w.startQueueWorker()
+	w.startConsumers()
+	w.startRetention()
+	w.startAlerts()
 
-	httpServer := newHTTPServer(cfg, mux)
-	httpErrCh := listenAsync(httpServer, logger, "writer listening")
+	w.querySvc.SetAccumulator(w.accumulator)
+	api.WarmCaches(ctx, w.queryRepo, w.querySvc.Cache(), logger)
 
-	// Step 2: write DB — MaxOpenConns(1), used by worker/retention/aggregation/alerts.
-	store, repo, err := openWriteRepo(cfg, logger)
+	if done, err := waitForShutdown(ctx, w.httpErrCh, logger, "shutting down writer"); done {
+		return err
+	}
+	w.drain()
+	return nil
+}
+
+// writerMode holds what the writer's startup steps hand to the next one and to
+// the drain. The steps run in the order runWriterMode calls them.
+type writerMode struct {
+	cfg     config.Config
+	logger  *slog.Logger
+	ctx     context.Context
+	cleanup closers
+	wg      sync.WaitGroup
+
+	probes     api.WriterProbes
+	mux        *http.ServeMux
+	httpServer *http.Server
+	httpErrCh  chan error
+
+	store     *engine.Storage
+	repo      *repository.Repository
+	roDB      *engine.DB
+	queryRepo *repository.Repository
+
+	authorizer *auth.Authorizer
+	ratio      *tracebuffer.CachedRatioLookup
+	querySvc   *service.QueryService
+	apiServer  *api.Server
+	selfRec    *selfmetrics.Recorder
+
+	writeQueue        *queue.RedisQueue
+	accumulator       *aggregation.Accumulator
+	metricAccumulator *aggregation.MetricAccumulator
+	spanRollups       *aggregation.SpanRollups
+	bgRepo            *repository.Repository
+	ledger            *writerSpanLedger
+
+	workerCtx       context.Context
+	workerCancel    context.CancelFunc
+	schedCancel     context.CancelFunc
+	schedWG         sync.WaitGroup
+	retentionCancel context.CancelFunc
+	alertCancel     context.CancelFunc
+}
+
+// startHealth is step 1: the health endpoint is up at once so startup probes
+// pass during migrations. Readiness turns true once the API is wired (step 4).
+// Startup can take minutes (migrations, the one-time spans cut-over), and a
+// Ready pod before then would let a rollout finish while every API route still
+// 404s. It turns false again when shutdown starts.
+func (w *writerMode) startHealth() {
+	w.mux = http.NewServeMux()
+	w.probes.Register(w.mux)
+	w.httpServer = newHTTPServer(w.cfg, w.mux)
+	w.httpErrCh = listenAsync(w.httpServer, w.logger, "writer listening")
+}
+
+// openDatabases is steps 2 and 3: the write DB (MaxOpenConns(1), used by the
+// worker, retention, aggregation and alerts) and the read-only DB for the query
+// service, so reads don't compete with writes.
+func (w *writerMode) openDatabases() error {
+	store, repo, err := openWriteRepo(w.cfg, w.logger)
 	if err != nil {
 		return err
 	}
-	defer store.Close()
+	w.store, w.repo = store, repo
+	w.cleanup.addClose(store)
 
-	if err := applySeedKeys(repo, cfg, logger); err != nil {
+	if err := applySeedKeys(repo, w.cfg, w.logger); err != nil {
 		return err
 	}
-
-	if cfg.AdminUsername != "" && cfg.AdminPassword != "" {
-		if err := bootstrapAdmin(repo, cfg, logger); err != nil {
+	if w.cfg.AdminUsername != "" && w.cfg.AdminPassword != "" {
+		if err := bootstrapAdmin(repo, w.cfg, w.logger); err != nil {
 			return err
 		}
 	}
 
-	// Step 3: read-only DB for the query service — reads don't compete with writes.
-	roDB, queryRepo, err := openQueryRepo(cfg)
+	roDB, queryRepo, err := openQueryRepo(w.cfg)
 	if err != nil {
 		return err
 	}
-	defer roDB.Close()
+	w.roDB, w.queryRepo = roDB, queryRepo
+	w.cleanup.addClose(roDB)
+	return nil
+}
 
-	// Step 4: full API server wired into the already-listening mux.
-	authorizer := auth.NewAuthorizer(staticKeyHash(cfg), &keyLookupAdapter{repo: repo}, logger)
-	userAuth := auth.NewUserAuthenticator(&userLookupAdapter{repo: repo}, logger)
-	sessions := newSessionService(repo, cfg, logger)
+// wireAPI is step 4: the full API server on the already-listening mux.
+func (w *writerMode) wireAPI() {
+	cfg, logger := w.cfg, w.logger
+	w.authorizer = auth.NewAuthorizer(staticKeyHash(cfg), &keyLookupAdapter{repo: w.repo}, logger)
+	userAuth := auth.NewUserAuthenticator(&userLookupAdapter{repo: w.repo}, logger)
+	sessions := newSessionService(w.repo, cfg, logger)
 
-	writerRatioLookup := tracebuffer.NewCachedRatioLookup(queryRepo, time.Minute)
-	querySvc := service.NewQueryService(queryRepo, logger, writerRatioLookup)
-	applySpanRollupReads(querySvc, cfg)
+	w.ratio = tracebuffer.NewCachedRatioLookup(w.queryRepo, time.Minute)
+	w.querySvc = service.NewQueryService(w.queryRepo, logger, w.ratio)
+	applySpanRollupReads(w.querySvc, cfg)
 	queryCache := newQueryCache(cfg, logger, false)
-	querySvc.SetCache(queryCache)
-	defer queryCache.Close()
+	w.querySvc.SetCache(queryCache)
+	w.cleanup.addClose(queryCache)
 
 	serverCfg := serverConfigFrom(cfg)
 	serverCfg.MetricsToken = cfg.MetricsToken
 	// No ingest handler — OTLP goes to the reader pod per ingress rules.
-	apiServer := api.NewServerWithQuery(serverCfg, nil, querySvc, sessions, logger,
-		api.WithRepository(repo),
+	w.apiServer = api.NewServerWithQuery(serverCfg, nil, w.querySvc, sessions, logger,
+		api.WithRepository(w.repo),
 		api.WithLogin(userAuth, cfg.LoginRatePerMinute, cfg.IngestRatePerMinute, cfg.APIRatePerMinute),
-		api.WithAuthorizer(authorizer),
+		api.WithAuthorizer(w.authorizer),
 		api.WithPaths(cfg.DBPath, cfg.SpoolDir),
-		api.WithCache(querySvc.Cache()),
+		api.WithCache(w.querySvc.Cache()),
 	)
 	if oidcClient := buildOIDCClient(cfg, logger); oidcClient != nil {
-		apiServer.SetOIDCClient(oidcClient)
+		w.apiServer.SetOIDCClient(oidcClient)
 	}
-	mux.Handle("/", apiServer.Handler())
-	probes.SetReady(true)
+	w.mux.Handle("/", w.apiServer.Handler())
+	w.probes.SetReady(true)
 	logger.Info("writer API ready")
 
 	// Self-metrics recorder wired to the API server now; gauges and reporter are
 	// started after the write queue and metric accumulator are available (step 5).
-	writerSelfRec := selfmetrics.NewRecorder()
-	apiServer.SetSelfMetricsRecorder(writerSelfRec)
+	w.selfRec = selfmetrics.NewRecorder()
+	w.apiServer.SetSelfMetricsRecorder(w.selfRec)
+}
 
-	// Step 5: Redis queue connect + workers.
-	logger.Info("connecting to write queue (retrying until ready)", "url", cfg.RedisQueueURL)
-	writeQueue, err := queue.NewRedisQueueWithRetry(ctx, cfg.RedisQueueURL)
+// connectQueue is the first part of step 5: the Redis write queue and the shard
+// readers.
+func (w *writerMode) connectQueue() error {
+	w.logger.Info("connecting to write queue (retrying until ready)", "url", w.cfg.RedisQueueURL)
+	writeQueue, err := queue.NewRedisQueueWithRetry(w.ctx, w.cfg.RedisQueueURL)
 	if err != nil {
 		return fmt.Errorf("connect to write queue: %w", err)
 	}
-	defer writeQueue.Close()
-	logger.Info("write queue connected")
+	w.writeQueue = writeQueue
+	w.cleanup.addClose(writeQueue)
+	w.logger.Info("write queue connected")
 
-	var wg sync.WaitGroup
-	defer startShardReaders(ctx, &wg, cfg, roDB, queryRepo, logger).Close()
+	w.cleanup.add(startShardReaders(w.ctx, &w.wg, w.cfg, w.roDB, w.queryRepo, w.logger).Close)
+	return nil
+}
 
-	aggInterval := parseAggregationInterval(cfg.AggregationInterval)
-	accumulator := aggregation.NewAccumulator(repo, aggInterval, 30*time.Second, logger)
-	spanRollups := newSpanRollups(repo, cfg, logger)
-	accumulator.SetSpanRollups(spanRollups)
+// startAggregation builds the span and metric accumulators and completes the
+// self-metrics wiring: rollup callback, queue depth gauges and the reporter.
+func (w *writerMode) startAggregation() {
+	aggInterval := parseAggregationInterval(w.cfg.AggregationInterval)
+	w.accumulator = aggregation.NewAccumulator(w.repo, aggInterval, 30*time.Second, w.logger)
+	w.spanRollups = newSpanRollups(w.repo, w.cfg, w.logger)
+	w.accumulator.SetSpanRollups(w.spanRollups)
 	// The rollup flush reads its keys on the read-only pool before each write
 	// slot, so a cold page cache costs the read and not the writer (#371).
-	repo.SetRollupReads(roDB.DB)
-	metricAccumulator := aggregation.NewMetricAccumulator(repo, aggInterval, 30*time.Second, logger)
+	w.repo.SetRollupReads(w.roDB.DB)
+	w.metricAccumulator = aggregation.NewMetricAccumulator(w.repo, aggInterval, 30*time.Second, w.logger)
 
-	// Complete self-metrics wiring: rollup callback + queue depth gauges + reporter.
-	metricAccumulator.SetOnPersist(writerSelfRec.AddRollups)
-	registerQueueDepthGauges(ctx, writerSelfRec, writeQueue)
-	startQueueStallWatch(ctx, &wg, cfg, writerSelfRec, writeQueue, logger)
-	registerMemoryGauges(writerSelfRec)
-	startSelfMetrics(ctx, cfg, &wg, writerSelfRec, logger)
+	w.metricAccumulator.SetOnPersist(w.selfRec.AddRollups)
+	registerQueueDepthGauges(w.ctx, w.selfRec, w.writeQueue)
+	startQueueStallWatch(w.ctx, &w.wg, w.cfg, w.selfRec, w.writeQueue, w.logger)
+	registerMemoryGauges(w.selfRec)
+	startSelfMetrics(w.ctx, w.cfg, &w.wg, w.selfRec, w.logger)
+}
 
-	workerCtx, workerCancel := context.WithCancel(ctx)
-	defer workerCancel()
-	// The write schedulers stop after every other worker: workers write on
-	// their way out (the metric accumulator flushes every open bucket), and a
-	// scheduler that stopped with them would leave those writes waiting until
-	// the kubelet kills the pod.
-	schedCtx, schedCancel := context.WithCancel(context.Background())
-	defer schedCancel()
-	var schedWG sync.WaitGroup
-	startWriteSchedulers(schedCtx, &schedWG, store, repo, logger)
+// startSchedulers starts the write schedulers and the contexts the workers run
+// on. The schedulers stop after every other worker: workers write on their way
+// out (the metric accumulator flushes every open bucket), and a scheduler that
+// stopped with them would leave those writes waiting until the kubelet kills
+// the pod.
+func (w *writerMode) startSchedulers() {
+	var workerCtx context.Context
+	workerCtx, w.workerCancel = context.WithCancel(w.ctx)
+	w.workerCtx = workerCtx
+	w.cleanup.add(w.workerCancel)
+	var schedCtx context.Context
+	schedCtx, w.schedCancel = context.WithCancel(context.Background())
+	w.cleanup.add(w.schedCancel)
+	startWriteSchedulers(schedCtx, &w.schedWG, w.store, w.repo, w.logger)
 
 	// Background workers read through the read-only pool and write through the
 	// schedulers: a long read on the single writer connection would hold every
 	// scheduled write behind it (#360).
-	bgRepo := repo.WithReads(roDB.DB)
-	boringPolicy := worker.NewCachedBoringPolicy(bgRepo, 30*time.Second)
+	w.bgRepo = w.repo.WithReads(w.roDB.DB)
+}
 
+// startQueueWorker starts the Redis worker that stores span batches, its span
+// ledger, and the optional staging flusher.
+func (w *writerMode) startQueueWorker() {
+	cfg := w.cfg
+	boringPolicy := worker.NewCachedBoringPolicy(w.bgRepo, 30*time.Second)
 	// The writer is the single SQLite writer, so an in-memory per-minute floor
 	// counts boring-trace survivals accurately across batches.
 	minuteFloor := sampling.NewMinuteFloor()
 	hourFloor := sampling.NewBucketFloor(time.Hour)
 
-	rw := worker.NewRedisWorker(writeQueue, &workerRepoAdapter{repo: repo}, logger)
-	rw.SetAccumulator(accumulator)
+	rw := worker.NewRedisWorker(w.writeQueue, &workerRepoAdapter{repo: w.repo}, w.logger)
+	rw.SetAccumulator(w.accumulator)
 	rw.SetConfig(worker.WorkerConfig{
 		SlowThresholdUs: int64(cfg.SlowThresholdMS) * 1000,
 		BoringRetention: time.Duration(cfg.Retention.BoringMinutes) * time.Minute,
@@ -180,109 +271,97 @@ func runWriterMode(cfg config.Config, logger *slog.Logger) error {
 	rw.SetMinuteFloor(minuteFloor)
 	rw.SetHourFloor(hourFloor)
 	rw.SetStagingMode(cfg.SpanStagingEnabled)
-	ledger := spanledger.New()
-	rw.SetLedger(ledger)
-	finishLedger := startSpanLedgerReports(ledger, func(_ context.Context, rows []model.SpanLedgerRow) error {
-		return repo.AddSpanLedgerRows(rows)
-	}, logger)
-	apiServer.RegisterWorkerCounters(rw.Counts)
-	apiServer.RegisterQueueEvents(worker.QueueEventNames, rw.QueueEvent)
-	safeGo("redis-worker", &wg, func() { rw.Run(workerCtx) })
+	w.ledger = startWriterSpanLedger(w.workerCtx, &w.wg, rw, w.repo, w.queryRepo, w.writeQueue, cfg, w.logger)
+	w.apiServer.RegisterWorkerCounters(rw.Counts)
+	w.apiServer.RegisterQueueEvents(worker.QueueEventNames, rw.QueueEvent)
+	safeGo("redis-worker", &w.wg, func() { rw.Run(w.workerCtx) })
 
 	// Span staging (opt-in): the redis worker only appends to spans_staging; this
 	// flusher does accumulation + classification + indexed storage per complete
 	// trace off the hot path, with a hard-age GC so staging can't grow unbounded.
 	if cfg.SpanStagingEnabled {
-		flusher := newStagingFlusher(cfg, queryRepo, repo, accumulator, boringPolicy, minuteFloor, hourFloor, logger)
-		safeGo("staging-flusher", &wg, func() { flusher.Run(workerCtx) })
+		flusher := newStagingFlusher(cfg, w.queryRepo, w.repo, w.accumulator, boringPolicy, minuteFloor, hourFloor, w.logger)
+		safeGo("staging-flusher", &w.wg, func() { flusher.Run(w.workerCtx) })
 	}
-	rawMetrics := filteredRawMetrics(cfg, repo)
-	safeGo("accumulator", &wg, func() { accumulator.Run(workerCtx) })
-	if spanRollups != nil {
-		safeGo("span-rollups", &wg, func() { spanRollups.Run(workerCtx) })
+}
+
+// startConsumers starts the accumulators and the queue consumers for metrics,
+// logs, API key touches and key rejections, and the checkpoint loop.
+func (w *writerMode) startConsumers() {
+	ctx, logger := w.workerCtx, w.logger
+	rawMetrics := filteredRawMetrics(w.cfg, w.repo)
+	safeGo("accumulator", &w.wg, func() { w.accumulator.Run(ctx) })
+	if w.spanRollups != nil {
+		safeGo("span-rollups", &w.wg, func() { w.spanRollups.Run(ctx) })
 	}
-	safeGo("metric-accumulator", &wg, func() { metricAccumulator.Run(workerCtx) })
-	safeGo("metrics-consumer", &wg, func() { runMetricsConsumer(workerCtx, writeQueue.Metrics(), metricAccumulator, rawMetrics, logger) })
-	safeGo("logs-consumer", &wg, func() { runLogsConsumer(workerCtx, writeQueue.Logs(), repo, logger) })
-	safeGo("apikey-touch-consumer", &wg, func() { runTouchConsumer(workerCtx, writeQueue, repo, logger) })
-	startKeyRejectionCounter(workerCtx, &wg, authorizer, storeKeyRejections(repo), logger)
-	safeGo("key-rejection-consumer", &wg, func() { runKeyRejectionConsumer(workerCtx, writeQueue, repo, logger) })
-	safeGo("span-ledger-consumer", &wg, func() { runSpanLedgerConsumer(workerCtx, writeQueue.SpanLedger(), repo, logger) })
-	ledgerWatch := service.NewSpanLedgerWatch(queryRepo, writeQueue.Len, logger)
-	ledgerWatch.SetQueueWindow(func(bucket time.Time) service.QueueWindow {
-		return service.QueueWindow(writeQueue.Window(bucket))
-	})
-	ledgerWatch.SetRecheck(time.Duration(cfg.SpanLedgerRecheckMinutes) * time.Minute)
-	safeGo("span-ledger-watch", &wg, func() { ledgerWatch.Run(workerCtx) })
-	startCheckpoints(workerCtx, &wg, store, logger)
+	safeGo("metric-accumulator", &w.wg, func() { w.metricAccumulator.Run(ctx) })
+	safeGo("metrics-consumer", &w.wg, func() { runMetricsConsumer(ctx, w.writeQueue.Metrics(), w.metricAccumulator, rawMetrics, logger) })
+	safeGo("logs-consumer", &w.wg, func() { runLogsConsumer(ctx, w.writeQueue.Logs(), w.repo, logger) })
+	safeGo("apikey-touch-consumer", &w.wg, func() { runTouchConsumer(ctx, w.writeQueue, w.repo, logger) })
+	startKeyRejectionCounter(ctx, &w.wg, w.authorizer, storeKeyRejections(w.repo), logger)
+	safeGo("key-rejection-consumer", &w.wg, func() { runKeyRejectionConsumer(ctx, w.writeQueue, w.repo, logger) })
+	startCheckpoints(ctx, &w.wg, w.store, logger)
+}
 
-	// Retention queries (DELETE/SELECT on the full spans table) can take
-	// several minutes when the backlog is large. Give it a copy of repo with a
-	// longer timeout so individual queries don't abort mid-cycle. The copy
-	// shares repo's handles and write schedulers, so all writes are still
-	// serialised and prioritised per file. Its reads go through the read-only
-	// pool (#360).
-	retentionRepo := retentionReads(repo.WithQueryTimeout(5*time.Minute), roDB)
-	retentionRepo.SetDeleteBatchYield(time.Duration(cfg.Retention.DeleteBatchYieldMS) * time.Millisecond)
+// startRetention starts retention, the release marker and the compactors. They
+// run on a repository copy with a longer query timeout, because retention
+// queries (DELETE/SELECT on the full spans table) can take several minutes when
+// the backlog is large. The copy shares repo's handles and write schedulers, so
+// all writes are still serialised and prioritised per file, and its reads go
+// through the read-only pool (#360). The compactors share its query timeout,
+// write schedulers and read-only pool.
+func (w *writerMode) startRetention() {
+	retentionRepo := retentionReads(w.repo.WithQueryTimeout(5*time.Minute), w.roDB)
+	retentionRepo.SetDeleteBatchYield(time.Duration(w.cfg.Retention.DeleteBatchYieldMS) * time.Millisecond)
 
-	warnObsoleteRetentionEnv(cfg, logger)
-	retentionCfg := retentionConfigFrom(cfg)
-	retentionWorker := retention.NewRetentionWorker(retentionRepo, retentionCfg, logger)
-	registerStorageMetrics(writerSelfRec, retentionWorker.Stats)
-	safeGo("self-boards", &wg, func() { ensureSelfBoards(cfg, repo, logger) })
-	retentionCtx, retentionCancel := context.WithCancel(ctx)
-	defer retentionCancel()
-	safeGo("retention", &wg, func() { retentionWorker.Run(retentionCtx) })
-	releaseMarker := releasemark.New(bgRepo, releasemark.DefaultInterval, logger)
-	safeGo("release-marks", &wg, func() { releaseMarker.Run(retentionCtx) })
+	var retentionCtx context.Context
+	retentionCtx, w.retentionCancel = context.WithCancel(w.ctx)
+	w.cleanup.add(w.retentionCancel)
+	retentionWorker := wireRetention(retentionCtx, &w.wg, w.cfg, w.logger, retentionRepo, retentionRepo)
+	registerStorageMetrics(w.selfRec, retentionWorker.Stats)
+	safeGo("self-boards", &w.wg, func() { ensureSelfBoards(w.cfg, w.repo, w.logger) })
+	releaseMarker := releasemark.New(w.bgRepo, releasemark.DefaultInterval, w.logger)
+	safeGo("release-marks", &w.wg, func() { releaseMarker.Run(retentionCtx) })
+}
 
-	// Shares retentionRepo's longer query timeout, write schedulers and
-	// read-only pool.
-	compactor := newRollupCompactor(retentionRepo, cfg, logger)
-	safeGo("rollup-compactor", &wg, func() { compactor.Run(retentionCtx) })
-	spanCompactor := newSpanRollupCompactor(retentionRepo, cfg, logger)
-	safeGo("span-rollup-compactor", &wg, func() { spanCompactor.Run(retentionCtx) })
+// startAlerts starts the alert runner. Alert reads run on the read-only
+// connection; the rare trigger write stays on the writable repo, which keeps
+// alert evaluation off the single writer path. SLO counting scans spans on the
+// read-only connection; counts and burn state are written on the writable repo.
+func (w *writerMode) startAlerts() {
+	notifier := alert.NewDefaultNotifier(alert.NotifierConfig{}, w.logger)
+	eval := alert.NewEvaluator(w.queryRepo, notifier, w.logger, w.ratio)
+	eval.SetTriggerWriter(w.repo)
+	eval.SetAggregateInterval(parseAggregationInterval(w.cfg.AggregationInterval))
+	runner := alert.NewRunner(eval, w.queryRepo, time.Minute, w.logger)
+	runner.SetSLOEvaluator(alert.NewSLOEvaluator(w.queryRepo, w.repo, notifier, w.logger, w.ratio))
+	var alertCtx context.Context
+	alertCtx, w.alertCancel = context.WithCancel(w.ctx)
+	w.cleanup.add(w.alertCancel)
+	safeGo("alert-runner", &w.wg, func() { runner.Run(alertCtx) })
+}
 
-	alertNotifier := alert.NewDefaultNotifier(alert.NotifierConfig{}, logger)
-	// Alert reads run on the read-only connection; the rare trigger write stays
-	// on the writable repo. Keeps alert evaluation off the single writer path.
-	alertEval := alert.NewEvaluator(queryRepo, alertNotifier, logger, writerRatioLookup)
-	alertEval.SetTriggerWriter(repo)
-	alertEval.SetAggregateInterval(aggInterval)
-	alertRunner := alert.NewRunner(alertEval, queryRepo, time.Minute, logger)
-	// SLO counting scans spans on the read-only connection; counts and burn
-	// state are written on the writable repo.
-	alertRunner.SetSLOEvaluator(alert.NewSLOEvaluator(queryRepo, repo, alertNotifier, logger, writerRatioLookup))
-	alertCtx, alertCancel := context.WithCancel(ctx)
-	defer alertCancel()
-	safeGo("alert-runner", &wg, func() { alertRunner.Run(alertCtx) })
-
-	querySvc.SetAccumulator(accumulator)
-	api.WarmCaches(ctx, queryRepo, querySvc.Cache(), logger)
-
-	if done, err := waitForShutdown(ctx, httpErrCh, logger, "shutting down writer"); done {
-		return err
-	}
-	// The listener stays up through the drain: the kubelet probes readiness
-	// until the container exits, and a closed port reads as connection refused
-	// on every rollout. Readiness answers 503 meanwhile.
-	probes.SetReady(false)
+// drain stops the writer after a shutdown signal. The listener stays up through
+// the drain: the kubelet probes readiness until the container exits, and a
+// closed port reads as connection refused on every rollout. Readiness answers
+// 503 meanwhile.
+func (w *writerMode) drain() {
+	w.probes.SetReady(false)
 
 	drainStart := time.Now()
-	alertCancel()
-	retentionCancel()
-	workerCancel()
-	wg.Wait()
-	logger.Info("writer drain: workers stopped", "duration_ms", time.Since(drainStart).Milliseconds())
-	accumulator.FlushOnStop(context.Background())
-	flushSpanRollupsOnStop(spanRollups, logger)
-	finishLedger()
-	schedCancel()
-	schedWG.Wait()
-	store.FinalCheckpoint(logger)
-	logger.Info("writer drain: final checkpoint done", "duration_ms", time.Since(drainStart).Milliseconds())
-	shutdownHTTP(httpServer, logger, "writer shutdown error")
+	w.alertCancel()
+	w.retentionCancel()
+	w.workerCancel()
+	w.wg.Wait()
+	w.logger.Info("writer drain: workers stopped", "duration_ms", time.Since(drainStart).Milliseconds())
+	w.accumulator.FlushOnStop(context.Background())
+	flushSpanRollupsOnStop(w.spanRollups, w.logger)
+	w.ledger.Flush()
+	w.schedCancel()
+	w.schedWG.Wait()
+	w.store.FinalCheckpoint(w.logger)
+	w.logger.Info("writer drain: final checkpoint done", "duration_ms", time.Since(drainStart).Milliseconds())
+	shutdownHTTP(w.httpServer, w.logger, "writer shutdown error")
 
-	logger.Info("writer shutdown complete")
-	return nil
+	w.logger.Info("writer shutdown complete")
 }
