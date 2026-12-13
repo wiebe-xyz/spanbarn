@@ -41,7 +41,7 @@ func (s *QueryService) ListDependencies(ctx context.Context, projectID int64, fr
 
 		agg := newDependencyAggregator()
 		agg.addCalls(spansInEnvironment(ctx, spans))
-		result := agg.summaries(s.projectSampleRate(ctx, projectID))
+		result := agg.summaries(s.estimator.projectRate(ctx, projectID))
 
 		return coveredList[DependencySummary]{Items: result, Coverage: spanCoverage(spans)}, nil
 	})

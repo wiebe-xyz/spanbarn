@@ -52,7 +52,7 @@ func (f *rollupFold) errorRate() float64 {
 // foldSpanRollups folds the rows q selects into one summary per key. Each row
 // is estimated by the sample rate of its own operation, as aggregates are.
 func foldSpanRollups[K comparable](ctx context.Context, s *QueryService, projectID int64, q repository.SpanRollupScan, key func(repository.SpanRollup) K) (map[K]*rollupFold, error) {
-	rates := s.newOpRates(ctx, projectID)
+	rates := s.estimator.opRates(ctx, projectID)
 	out := map[K]*rollupFold{}
 	err := s.repo.ScanSpanRollups(ctx, q, func(r repository.SpanRollup) error {
 		k := key(r)

@@ -153,7 +153,7 @@ func (s *QueryService) listServicesUncached(ctx context.Context, projectID int64
 		return nil, err
 	}
 
-	rates := s.newOpRates(ctx, projectID)
+	rates := s.estimator.opRates(ctx, projectID)
 	merged := make(map[string]*aggStats)
 	for _, a := range aggs {
 		statsFor(merged, a.Service).foldAggregate(rates.rate(a.Operation), a)
@@ -223,55 +223,63 @@ func (s *QueryService) ListOperations(ctx context.Context, projectID int64, serv
 	defer span.End()
 
 	from, to, grain := snapRange(from, to)
-	env := filter.EnvironmentScope(ctx)
-	cacheKey := fmt.Sprintf("ops:%d:%s:%s:%d:%d:%s", projectID, service, kind, from.Unix(), to.Unix(), env)
+	cacheKey := fmt.Sprintf("ops:%d:%s:%s:%d:%d:%s", projectID, service, kind, from.Unix(), to.Unix(), filter.EnvironmentScope(ctx))
 	return readCached(ctx, s.cache, cacheKey, grain, func(ctx context.Context) ([]OperationSummary, error) {
-
-		aggs, err := s.repo.QueryAggregates(repository.AggregateFilter{
-			ProjectID:   projectID,
-			Environment: env,
-			Service:     service,
-			Kind:        kind,
-			From:        from,
-			To:          to,
-			Limit:       10000,
-		})
-		if err != nil {
-			return nil, err
-		}
-
-		rates := s.newOpRates(ctx, projectID)
-		byOp := make(map[opKey]*aggStats)
-		for _, a := range aggs {
-			statsFor(byOp, opKey{a.Operation, a.Resource, a.Kind}).foldAggregate(rates.rate(a.Operation), a)
-		}
-
-		if fbFrom, ok := narrowFallback(from, to); ok {
-			s.foldRecentOperationStats(byOp, rates, projectID, env, service, kind, fbFrom, to)
-		}
-
-		result := make([]OperationSummary, 0, len(byOp))
-		for k, st := range byOp {
-			p50, p95, p99 := st.percentiles()
-			result = append(result, OperationSummary{
-				Operation:  k.operation,
-				Resource:   k.resource,
-				Kind:       k.kind,
-				SpanCount:  st.effective,
-				ErrorCount: st.errorCount,
-				ErrorRate:  st.errorRate(),
-				P50Us:      p50,
-				P95Us:      p95,
-				P99Us:      p99,
-			})
-		}
-
-		sort.Slice(result, func(i, j int) bool {
-			return result[i].SpanCount > result[j].SpanCount
-		})
-
-		return result, nil
+		return s.listOperationsUncached(ctx, projectID, service, from, to, kind)
 	})
+}
+
+func (s *QueryService) listOperationsUncached(ctx context.Context, projectID int64, service string, from, to time.Time, kind string) ([]OperationSummary, error) {
+	env := filter.EnvironmentScope(ctx)
+	aggs, err := s.repo.QueryAggregates(repository.AggregateFilter{
+		ProjectID:   projectID,
+		Environment: env,
+		Service:     service,
+		Kind:        kind,
+		From:        from,
+		To:          to,
+		Limit:       10000,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	rates := s.estimator.opRates(ctx, projectID)
+	byOp := make(map[opKey]*aggStats)
+	for _, a := range aggs {
+		statsFor(byOp, opKey{a.Operation, a.Resource, a.Kind}).foldAggregate(rates.rate(a.Operation), a)
+	}
+
+	if fbFrom, ok := narrowFallback(from, to); ok {
+		s.foldRecentOperationStats(byOp, rates, projectID, env, service, kind, fbFrom, to)
+	}
+
+	return operationSummaries(byOp), nil
+}
+
+// operationSummaries turns the per-operation stats into summaries, ordered by
+// span count.
+func operationSummaries(byOp map[opKey]*aggStats) []OperationSummary {
+	result := make([]OperationSummary, 0, len(byOp))
+	for k, st := range byOp {
+		p50, p95, p99 := st.percentiles()
+		result = append(result, OperationSummary{
+			Operation:  k.operation,
+			Resource:   k.resource,
+			Kind:       k.kind,
+			SpanCount:  st.effective,
+			ErrorCount: st.errorCount,
+			ErrorRate:  st.errorRate(),
+			P50Us:      p50,
+			P95Us:      p95,
+			P99Us:      p99,
+		})
+	}
+
+	sort.Slice(result, func(i, j int) bool {
+		return result[i].SpanCount > result[j].SpanCount
+	})
+	return result
 }
 
 // opKey identifies one operation in a service's operation list.
@@ -365,7 +373,7 @@ func (s *QueryService) GetTimeseries(ctx context.Context, projectID int64, svcNa
 			return nil, err
 		}
 
-		rates := s.newOpRates(ctx, projectID)
+		rates := s.estimator.opRates(ctx, projectID)
 		byBucket := make(map[time.Time]*aggStats)
 		for _, a := range aggs {
 			statsFor(byBucket, a.Bucket.Truncate(interval)).foldAggregate(rates.rate(a.Operation), a)

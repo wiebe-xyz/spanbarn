@@ -108,7 +108,7 @@ func (s *QueryService) listTraceGroupsUncached(ctx context.Context, filter Trace
 		return nil, err
 	}
 
-	rates := s.newOpRates(ctx, filter.ProjectID)
+	rates := s.estimator.opRates(ctx, filter.ProjectID)
 	out := make([]TraceGroupSummary, 0, len(groups))
 	for _, g := range groups {
 		effective := estimateSpans(g.Count, g.ErrorCount, g.Weights, rates.rate(g.Operation))
