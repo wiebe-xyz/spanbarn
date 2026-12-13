@@ -143,6 +143,11 @@ jobs:
         run: go vet -p 2 ./...
       - name: Go tests with race detector
         # internal/repository is split into shards; see the script header.
+        # This job runs on a mac-mini runner, which has the cores for four
+        # processes at once (the script's default of 2 was sized for the
+        # oversubscribed laptops): 1282 s at 2 against 517 to 578 s at 4.
+        env:
+          RACE_JOBS: '4'
         run: bash scripts/race-test.sh
       - name: Ensure kustomize
         # infracheck renders the kustomize overlays. It exits non-zero when
