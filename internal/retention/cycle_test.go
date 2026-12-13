@@ -98,3 +98,23 @@ func TestCycleStatsAttributesAndLogArgsAgree(t *testing.T) {
 		t.Errorf("shards_retired log value = %v (%T), want int 3", got, got)
 	}
 }
+
+// newCycle works the cutoffs out once, from the config it is given, and starts
+// the counters at zero.
+func TestNewCycleBuildsCutoffsOnceFromConfig(t *testing.T) {
+	now := time.Date(2026, 1, 10, 12, 0, 0, 0, time.UTC)
+	cfg := Config{InterestingRetentionHours: 2, ErrorRetentionDays: 3}
+	c := newCycle(cfg, now, nil)
+	if c.cfg.InterestingRetentionHours != 2 {
+		t.Errorf("cfg not kept: %+v", c.cfg)
+	}
+	if want := now.Add(-2 * time.Hour); !c.cut.interesting.Equal(want) {
+		t.Errorf("interesting cutoff = %v, want %v", c.cut.interesting, want)
+	}
+	if !c.cut.now.Equal(now) {
+		t.Errorf("now = %v, want %v", c.cut.now, now)
+	}
+	if c.stats != (cycleStats{}) {
+		t.Errorf("stats not zero: %+v", c.stats)
+	}
+}

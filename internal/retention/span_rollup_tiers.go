@@ -27,8 +27,9 @@ func spanRollupTierWindows(cfg Config) []struct {
 
 // deleteAllRollupTiers trims the metric rollup tiers and then the span rollup
 // tiers, each under its own budget.
-func (w *RetentionWorker) deleteAllRollupTiers(ctx context.Context, cfg Config, now time.Time, budget int64, st *cycleStats) error {
+func (w *RetentionWorker) deleteAllRollupTiers(ctx context.Context, c *cycle, budget int64) error {
 	var err error
+	cfg, now, st := c.cfg, c.cut.now, &c.stats
 	st.rollupRowsDeleted, st.rollupBacklogRemains, err = w.deleteRollupTiers(ctx, cfg, now, budget)
 	if err != nil {
 		return err

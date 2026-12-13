@@ -19,19 +19,19 @@ var cancelledAttr = attribute.Bool("cancelled", true)
 // attributes; otelsql creates no span per statement under it. Once the
 // context is cancelled no further phase starts: the cycle ends after the
 // statement in flight, and the next pod's cycle picks up the rest.
-func (w *RetentionWorker) runPhases(ctx context.Context, cycle trace.Span, cfg Config, cut cycleCutoffs, st *cycleStats) error {
+func (w *RetentionWorker) runPhases(ctx context.Context, c *cycle) error {
 	phases := []struct {
 		name string
 		run  func(context.Context) error
 	}{
 		{"retention.drain_spans", func(ctx context.Context) error {
-			return w.drainOldSpans(ctx, cycle, cfg, cut.interesting, st)
+			return w.drainOldSpans(ctx, c)
 		}},
 		{"retention.purge_span_derived", func(ctx context.Context) error {
-			return w.purgeSpanDerived(ctx, cfg, cut, st)
+			return w.purgeSpanDerived(ctx, c)
 		}},
 		{"retention.purge_housekeeping", func(ctx context.Context) error {
-			return w.purgeHousekeeping(ctx, cut, st)
+			return w.purgeHousekeeping(ctx, c)
 		}},
 	}
 	for _, p := range phases {

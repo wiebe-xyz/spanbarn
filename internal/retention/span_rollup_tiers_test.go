@@ -103,12 +103,12 @@ func TestCycleTrimsSpanRollups(t *testing.T) {
 	if err := repo.SetSpanRollupWatermark(ctx, 300, now); err != nil {
 		t.Fatal(err)
 	}
-	var st cycleStats
-	if err := w.deleteAllRollupTiers(ctx, w.cfg, now, maxRollupRowsPerCycle, &st); err != nil {
+	c := newCycle(w.cfg, now, nil)
+	if err := w.deleteAllRollupTiers(ctx, c, maxRollupRowsPerCycle); err != nil {
 		t.Fatal(err)
 	}
-	if st.spanRollupRowsDeleted != 1 || st.rollupBacklogRemains {
-		t.Errorf("stats = %+v", st)
+	if c.stats.spanRollupRowsDeleted != 1 || c.stats.rollupBacklogRemains {
+		t.Errorf("stats = %+v", c.stats)
 	}
 }
 
