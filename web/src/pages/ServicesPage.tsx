@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo, useRef, type ReactElement } from 'react'
+import { useState, useMemo, type ReactElement } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Search, TrendingUp, TrendingDown, Minus } from 'lucide-react'
 import { api } from '../api/client'
@@ -9,6 +9,8 @@ import { AutoRefresh } from '../components/AutoRefresh'
 import { formatDuration, formatErrorRate, errorRateColor, formatCount } from '../utils/format'
 import { useTimeRange } from '../contexts/useTimeRange'
 import { SourceLabel } from '../components/SourceLabel'
+import { useRangeQuery } from '../utils/useRangeQuery'
+import { useSortableRows } from '../utils/useSortableRows'
 
 const APDEX_T_US = 500_000 // 500ms default threshold
 
@@ -38,39 +40,30 @@ function apdexLabel(score: number | null): string {
   return 'Unacceptable'
 }
 
-type SortKey = 'service' | 'spanCount' | 'errorCount' | 'errorRate' | 'p50Us' | 'p95Us' | 'p99Us' | 'throughput' | 'apdex'
-
 type EnrichedService = ServiceSummary & {
   throughput: number
   apdex: number | null
   p50Trend: number | null
 }
 
+type SortKey = 'service' | 'spanCount' | 'errorCount' | 'errorRate' | 'p50Us' | 'p95Us' | 'p99Us' | 'throughput' | 'apdex'
+
+// The service name is the only column that starts ascending.
+const SORT_ASC_FIRST: SortKey[] = ['service']
+
 export function ServicesPage(): ReactElement {
   const navigate = useNavigate()
   const { range, setRange } = useTimeRange()
   const [refreshInterval, setRefreshInterval] = useState(0)
-  const [services, setServices] = useState<ServiceSummary[]>([])
-  const [prevServices, setPrevServices] = useState<ServiceSummary[]>([])
-  const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
-  const [sortKey, setSortKey] = useState<SortKey>('spanCount')
-  const [sortAsc, setSortAsc] = useState(false)
   const [serverOnly, setServerOnly] = useState(true)
-  const fetchIdRef = useRef(0)
-
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional: reset loading when query params change
-    setLoading(true)
-  }, [range, serverOnly])
 
   const rangeHours = useMemo(() => {
     const r = RANGES.find((r) => r.value === range)
     return r ? r.hours : 1
   }, [range])
 
-  const fetchData = useCallback(async () => {
-    const id = ++fetchIdRef.current
+  const { data, loading, refresh } = useRangeQuery(`${range}|${serverOnly}`, async () => {
     const { from, to } = getTimeRange(range)
     const fromDate = new Date(from)
     const toDate = new Date(to)
@@ -78,37 +71,14 @@ export function ServicesPage(): ReactElement {
     const prevFrom = new Date(fromDate.getTime() - durationMs).toISOString()
     const prevTo = from
 
-    try {
-      const [data, prev] = await Promise.all([
-        api.getServices(from, to, serverOnly),
-        api.getServices(prevFrom, prevTo, serverOnly),
-      ])
-      if (id === fetchIdRef.current) {
-        setServices(data ?? [])
-        setPrevServices(prev ?? [])
-      }
-    } catch {
-      // handled by client
-    } finally {
-      if (id === fetchIdRef.current) {
-        setLoading(false)
-      }
-    }
-  }, [range, serverOnly])
-
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- data fetching is a valid effect pattern
-    void fetchData()
-  }, [fetchData])
-
-  const handleSort = (key: SortKey) => {
-    if (sortKey === key) {
-      setSortAsc(!sortAsc)
-    } else {
-      setSortKey(key)
-      setSortAsc(key === 'service')
-    }
-  }
+    const [current, prev] = await Promise.all([
+      api.getServices(from, to, serverOnly),
+      api.getServices(prevFrom, prevTo, serverOnly),
+    ])
+    return { services: current ?? [], prevServices: prev ?? [] }
+  })
+  const services = useMemo(() => data?.services ?? [], [data])
+  const prevServices = useMemo(() => data?.prevServices ?? [], [data])
 
   const prevByService = useMemo(() => {
     const map = new Map<string, ServiceSummary>()
@@ -133,28 +103,14 @@ export function ServicesPage(): ReactElement {
     })
   }, [services, prevByService, rangeHours])
 
-  const filteredServices = useMemo(() => {
-    let list = enrichedServices
-    if (search) {
-      const q = search.toLowerCase()
-      list = list.filter((s) => s.service.toLowerCase().includes(q))
-    }
-    const dir = sortAsc ? 1 : -1
-    return [...list].sort((a, b) => {
-      const av = a[sortKey]
-      const bv = b[sortKey]
-      if (av === null && bv === null) return 0
-      if (av === null) return 1
-      if (bv === null) return -1
-      if (typeof av === 'string' && typeof bv === 'string') return av.localeCompare(bv) * dir
-      return ((av as number) - (bv as number)) * dir
-    })
-  }, [enrichedServices, search, sortKey, sortAsc])
+  const searchedServices = useMemo(() => {
+    if (!search) return enrichedServices
+    const q = search.toLowerCase()
+    return enrichedServices.filter((s) => s.service.toLowerCase().includes(q))
+  }, [enrichedServices, search])
 
-  const sortIcon = (key: SortKey) => {
-    if (sortKey !== key) return ''
-    return sortAsc ? ' ▲' : ' ▼'
-  }
+  const { sorted: filteredServices, handleSort, sortIcon } =
+    useSortableRows(searchedServices, 'spanCount', false, SORT_ASC_FIRST)
 
   const formatThroughput = (rps: number): string => {
     if (rps >= 1000) return `${(rps / 1000).toFixed(1)}K/s`
@@ -223,7 +179,7 @@ export function ServicesPage(): ReactElement {
           >
             {serverOnly ? 'Entry points' : 'All spans'}
           </button>
-          <AutoRefresh value={refreshInterval} onChange={setRefreshInterval} onRefresh={fetchData} />
+          <AutoRefresh value={refreshInterval} onChange={setRefreshInterval} onRefresh={refresh} />
           <TimeRangeSelector value={range} onChange={setRange} />
         </div>
       </div>
