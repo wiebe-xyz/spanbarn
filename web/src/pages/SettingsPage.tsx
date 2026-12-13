@@ -4,6 +4,8 @@ import { fetchJSON } from '../api/client'
 import { trackConversion } from '../funnelbarn'
 import { ProjectAPIKeys } from '../components/ProjectAPIKeys'
 import { SetupGuideNotice, type SetupResult } from '../components/SetupGuideNotice'
+import { ProjectSettingsTable, SaveError, type InputColumn } from './settings/ProjectSettingsTable'
+import { saveFailureMessage, useProjectSettings, type SettingsMap } from './settings/useProjectSettings'
 
 type DBSize = {
   dbSizeBytes: number
@@ -21,21 +23,6 @@ type RuntimeStats = {
 }
 
 type RetentionSettings = Record<string, string>
-
-function saveFailureMessage(err: unknown): string {
-  return err instanceof Error && err.message ? err.message : 'Save failed'
-}
-
-// A rejected save leaves the form as typed; this says why instead of resetting
-// the button as if nothing happened.
-function SaveError({ message }: { message: string | null }): ReactElement | null {
-  if (!message) return null
-  return (
-    <div role="alert" style={{ fontSize: '0.75rem', color: 'var(--error, #ef4444)', marginTop: 8 }}>
-      Could not save: {message}
-    </div>
-  )
-}
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
@@ -248,11 +235,17 @@ function RetentionSettingsPanel() {
 
 // ─── Sampling Settings ─────────────────────────────────────────────────────
 
-type SamplingProject = {
-  id: number
-  slug: string
-  ratio: string  // '' means use global default
-}
+const GLOBAL_RATIO_KEY = 'ingest.sample_ratio.default'
+
+type SamplingFields = { ratio: string }  // '' means use global default
+
+const SAMPLING_COLUMNS: InputColumn<SamplingFields>[] = [
+  { field: 'ratio', header: '1 in N', min: '1', placeholder: '' },
+]
+
+const readSamplingRow = (id: number, settings: SettingsMap): SamplingFields => ({
+  ratio: settings[`ingest.sample_ratio.project.${id}`] ?? '',
+})
 
 function ratioLabel(ratio: string): string {
   const n = parseInt(ratio, 10)
@@ -262,67 +255,15 @@ function ratioLabel(ratio: string): string {
 }
 
 function SamplingSettingsPanel() {
-  const [globalRatio, setGlobalRatio] = useState('')
-  const [projects, setProjects] = useState<SamplingProject[]>([])
-  const [, setAllSettings] = useState<Record<string, string>>({})
-  const [saving, setSaving] = useState<string | null>(null)
-  const [savedKey, setSavedKey] = useState<string | null>(null)
-  const [saveError, setSaveError] = useState<string | null>(null)
-  const [loading, setLoading] = useState(true)
-
-  useEffect(() => {
-    Promise.all([
-      fetchJSON<{ id: number; slug: string; name: string; status: string; createdAt: string }[]>('/api/v1/projects'),
-      fetchJSON<Record<string, string>>('/api/v1/settings'),
-    ]).then(([projs, settings]) => {
-      setAllSettings(settings ?? {})
-      const def = settings?.['ingest.sample_ratio.default'] ?? ''
-      setGlobalRatio(def)
-      if (projs) {
-        setProjects(
-          projs
-            .filter(p => p.status === 'active')
-            .sort((a, b) => a.slug.localeCompare(b.slug))
-            .map(p => ({
-              id: p.id,
-              slug: p.slug,
-              ratio: settings?.[`ingest.sample_ratio.project.${p.id}`] ?? '',
-            }))
-        )
-      }
-    }).catch(() => {}).finally(() => setLoading(false))
-  }, [])
-
-  const save = async (key: string, value: string) => {
-    setSaving(key)
-    setSaveError(null)
-    try {
-      await fetchJSON('/api/v1/settings', {
-        method: 'PUT',
-        body: JSON.stringify({ [key]: value }),
-      })
-      setSavedKey(key)
-      setTimeout(() => setSavedKey(null), 1500)
-    } catch (err) {
-      setSaveError(saveFailureMessage(err))
-    } finally {
-      setSaving(null)
-    }
-  }
-
-  const saveGlobal = () => save('ingest.sample_ratio.default', globalRatio)
-
-  const saveProject = (projectId: number, ratio: string) =>
-    save(`ingest.sample_ratio.project.${projectId}`, ratio)
+  const { rows, settings, loading, saving, savedKey, saveError, setField, save } =
+    useProjectSettings(readSamplingRow)
+  // Until the operator types, the box shows the stored default.
+  const [globalEdit, setGlobalRatio] = useState<string | null>(null)
+  const globalRatio = globalEdit ?? settings[GLOBAL_RATIO_KEY] ?? ''
 
   if (loading) return <div className="skeleton" style={{ height: 120, marginBottom: '1.5rem' }} />
 
-  const inputStyle: React.CSSProperties = {
-    padding: '0.3rem 0.5rem',
-    fontSize: '0.8125rem',
-    width: 90,
-    textAlign: 'right',
-  }
+  const columns = SAMPLING_COLUMNS.map(c => ({ ...c, placeholder: `${globalRatio || '1000'}` }))
 
   return (
     <div className="card" style={{ marginBottom: '1.5rem' }}>
@@ -343,68 +284,33 @@ function SamplingSettingsPanel() {
           placeholder="1000"
           value={globalRatio}
           onChange={e => setGlobalRatio(e.target.value)}
-          style={inputStyle}
+          style={{ padding: '0.3rem 0.5rem', fontSize: '0.8125rem', width: 90, textAlign: 'right' }}
         />
         <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
           → {ratioLabel(globalRatio || '1000')}
         </span>
         <button
-          onClick={saveGlobal}
-          disabled={saving === 'ingest.sample_ratio.default'}
+          onClick={() => void save(GLOBAL_RATIO_KEY, { [GLOBAL_RATIO_KEY]: globalRatio })}
+          disabled={saving === GLOBAL_RATIO_KEY}
           className="btn btn-sm"
         >
-          {savedKey === 'ingest.sample_ratio.default' ? '✓' : saving === 'ingest.sample_ratio.default' ? '…' : 'Save'}
+          {savedKey === GLOBAL_RATIO_KEY ? '✓' : saving === GLOBAL_RATIO_KEY ? '…' : 'Save'}
         </button>
       </div>
 
-      {/* Per-project table */}
-      <div style={{ overflowX: 'auto' }}>
-        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8125rem' }}>
-          <thead>
-            <tr style={{ borderBottom: '1px solid var(--border)' }}>
-              <th style={{ textAlign: 'left', padding: '0.375rem 0.5rem', fontWeight: 600, color: 'var(--text-muted)', fontSize: '0.75rem' }}>Project</th>
-              <th style={{ textAlign: 'right', padding: '0.375rem 0.5rem', fontWeight: 600, color: 'var(--text-muted)', fontSize: '0.75rem' }}>1 in N</th>
-              <th style={{ textAlign: 'left', padding: '0.375rem 0.5rem', fontWeight: 600, color: 'var(--text-muted)', fontSize: '0.75rem' }}>Effective</th>
-              <th style={{ width: 60 }} />
-            </tr>
-          </thead>
-          <tbody>
-            {projects.map(p => {
-              const key = `ingest.sample_ratio.project.${p.id}`
-              const effective = p.ratio || globalRatio || '1000'
-              return (
-                <tr key={p.id} style={{ borderBottom: '1px solid var(--border)' }}>
-                  <td style={{ padding: '0.375rem 0.5rem' }}>
-                    <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.75rem' }}>{p.slug}</span>
-                  </td>
-                  <td style={{ padding: '0.375rem 0.5rem', textAlign: 'right' }}>
-                    <input
-                      type="number"
-                      min="1"
-                      placeholder={`${globalRatio || '1000'}`}
-                      value={p.ratio}
-                      onChange={e => setProjects(ps => ps.map(x => x.id === p.id ? { ...x, ratio: e.target.value } : x))}
-                      style={inputStyle}
-                    />
-                  </td>
-                  <td style={{ padding: '0.375rem 0.5rem', color: 'var(--text-muted)', fontSize: '0.75rem' }}>
-                    {ratioLabel(effective)}
-                  </td>
-                  <td style={{ padding: '0.375rem 0.5rem' }}>
-                    <button
-                      onClick={() => saveProject(p.id, p.ratio)}
-                      disabled={saving === key}
-                      className="btn btn-sm"
-                    >
-                      {savedKey === key ? '✓' : saving === key ? '…' : 'Save'}
-                    </button>
-                  </td>
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
-      </div>
+      <ProjectSettingsTable
+        rows={rows}
+        columns={columns}
+        derived={{ header: 'Effective', render: r => ratioLabel(r.ratio || globalRatio || '1000') }}
+        rowKey={r => `ingest.sample_ratio.project.${r.id}`}
+        saving={saving}
+        savedKey={savedKey}
+        onChange={setField}
+        onSave={r => {
+          const key = `ingest.sample_ratio.project.${r.id}`
+          void save(key, { [key]: r.ratio })
+        }}
+      />
       <SaveError message={saveError} />
 
       <div style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', marginTop: '0.75rem' }}>
@@ -419,71 +325,26 @@ function SamplingSettingsPanel() {
 
 // ─── Per-project retention caps ────────────────────────────────────────────
 
-type RetentionCapProject = {
-  id: number
-  slug: string
+type RetentionCapFields = {
   maxHours: string   // '' means no age cap
   maxTraces: string  // '' means no count cap
 }
 
+const RETENTION_CAP_COLUMNS: InputColumn<RetentionCapFields>[] = [
+  { field: 'maxHours', header: 'Max hours', min: '1', placeholder: '∞' },
+  { field: 'maxTraces', header: 'Max traces', min: '1', placeholder: '∞' },
+]
+
+const readRetentionCapRow = (id: number, settings: SettingsMap): RetentionCapFields => ({
+  maxHours: settings[`retention.max_hours.project.${id}`] ?? '',
+  maxTraces: settings[`retention.max_traces.project.${id}`] ?? '',
+})
+
 function PerProjectRetentionPanel() {
-  const [projects, setProjects] = useState<RetentionCapProject[]>([])
-  const [saving, setSaving] = useState<string | null>(null)
-  const [savedKey, setSavedKey] = useState<string | null>(null)
-  const [saveError, setSaveError] = useState<string | null>(null)
-  const [loading, setLoading] = useState(true)
-
-  useEffect(() => {
-    Promise.all([
-      fetchJSON<{ id: number; slug: string; name: string; status: string; createdAt: string }[]>('/api/v1/projects'),
-      fetchJSON<Record<string, string>>('/api/v1/settings'),
-    ]).then(([projs, settings]) => {
-      if (projs) {
-        setProjects(
-          projs
-            .filter(p => p.status === 'active')
-            .sort((a, b) => a.slug.localeCompare(b.slug))
-            .map(p => ({
-              id: p.id,
-              slug: p.slug,
-              maxHours: settings?.[`retention.max_hours.project.${p.id}`] ?? '',
-              maxTraces: settings?.[`retention.max_traces.project.${p.id}`] ?? '',
-            }))
-        )
-      }
-    }).catch(() => {}).finally(() => setLoading(false))
-  }, [])
-
-  // One PUT carries both keys for the row; an empty value clears that cap.
-  const saveProject = async (p: RetentionCapProject) => {
-    const rowKey = `retention.project.${p.id}`
-    setSaving(rowKey)
-    setSaveError(null)
-    try {
-      await fetchJSON('/api/v1/settings', {
-        method: 'PUT',
-        body: JSON.stringify({
-          [`retention.max_hours.project.${p.id}`]: p.maxHours,
-          [`retention.max_traces.project.${p.id}`]: p.maxTraces,
-        }),
-      })
-      setSavedKey(rowKey)
-      setTimeout(() => setSavedKey(null), 1500)
-    } catch (err) {
-      setSaveError(saveFailureMessage(err))
-    } finally {
-      setSaving(null)
-    }
-  }
+  const { rows, loading, saving, savedKey, saveError, setField, save } =
+    useProjectSettings(readRetentionCapRow)
 
   if (loading) return <div className="skeleton" style={{ height: 120, marginBottom: '1.5rem' }} />
-
-  const inputStyle: React.CSSProperties = {
-    padding: '0.3rem 0.5rem',
-    fontSize: '0.8125rem',
-    width: 90,
-    textAlign: 'right',
-  }
 
   return (
     <div className="card" style={{ marginBottom: '1.5rem' }}>
@@ -496,59 +357,19 @@ function PerProjectRetentionPanel() {
         are always kept. Leave blank for no cap. Applies within a few minutes.
       </div>
 
-      <div style={{ overflowX: 'auto' }}>
-        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8125rem' }}>
-          <thead>
-            <tr style={{ borderBottom: '1px solid var(--border)' }}>
-              <th style={{ textAlign: 'left', padding: '0.375rem 0.5rem', fontWeight: 600, color: 'var(--text-muted)', fontSize: '0.75rem' }}>Project</th>
-              <th style={{ textAlign: 'right', padding: '0.375rem 0.5rem', fontWeight: 600, color: 'var(--text-muted)', fontSize: '0.75rem' }}>Max hours</th>
-              <th style={{ textAlign: 'right', padding: '0.375rem 0.5rem', fontWeight: 600, color: 'var(--text-muted)', fontSize: '0.75rem' }}>Max traces</th>
-              <th style={{ width: 60 }} />
-            </tr>
-          </thead>
-          <tbody>
-            {projects.map(p => {
-              const rowKey = `retention.project.${p.id}`
-              return (
-                <tr key={p.id} style={{ borderBottom: '1px solid var(--border)' }}>
-                  <td style={{ padding: '0.375rem 0.5rem' }}>
-                    <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.75rem' }}>{p.slug}</span>
-                  </td>
-                  <td style={{ padding: '0.375rem 0.5rem', textAlign: 'right' }}>
-                    <input
-                      type="number"
-                      min="1"
-                      placeholder="∞"
-                      value={p.maxHours}
-                      onChange={e => setProjects(ps => ps.map(x => x.id === p.id ? { ...x, maxHours: e.target.value } : x))}
-                      style={inputStyle}
-                    />
-                  </td>
-                  <td style={{ padding: '0.375rem 0.5rem', textAlign: 'right' }}>
-                    <input
-                      type="number"
-                      min="1"
-                      placeholder="∞"
-                      value={p.maxTraces}
-                      onChange={e => setProjects(ps => ps.map(x => x.id === p.id ? { ...x, maxTraces: e.target.value } : x))}
-                      style={inputStyle}
-                    />
-                  </td>
-                  <td style={{ padding: '0.375rem 0.5rem' }}>
-                    <button
-                      onClick={() => saveProject(p)}
-                      disabled={saving === rowKey}
-                      className="btn btn-sm"
-                    >
-                      {savedKey === rowKey ? '✓' : saving === rowKey ? '…' : 'Save'}
-                    </button>
-                  </td>
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
-      </div>
+      <ProjectSettingsTable
+        rows={rows}
+        columns={RETENTION_CAP_COLUMNS}
+        rowKey={r => `retention.project.${r.id}`}
+        saving={saving}
+        savedKey={savedKey}
+        onChange={setField}
+        // One PUT carries both keys for the row; an empty value clears that cap.
+        onSave={r => void save(`retention.project.${r.id}`, {
+          [`retention.max_hours.project.${r.id}`]: r.maxHours,
+          [`retention.max_traces.project.${r.id}`]: r.maxTraces,
+        })}
+      />
       <SaveError message={saveError} />
     </div>
   )
