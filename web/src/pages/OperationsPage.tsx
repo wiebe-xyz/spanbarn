@@ -20,6 +20,8 @@ import { useTimeRange } from '../contexts/useTimeRange'
 import { ServiceVersions } from '../components/ServiceVersions'
 import { useRangeQuery } from '../utils/useRangeQuery'
 import { useSortableRows } from '../utils/useSortableRows'
+import { SpanKindFilter } from '../components/SpanKindFilter'
+import { kindToParam, parseKindParam } from '../utils/spanKind'
 
 type EnrichedOperation = OperationSummary & { score: number }
 
@@ -35,13 +37,8 @@ export function OperationsPage(): ReactElement {
   const [refreshInterval, setRefreshInterval] = useState(0)
   const [search, setSearch] = useState('')
   // Initialize from the `kind` URL param so navigation from the Services page
-  // carries its "Entry points / All spans" toggle. 'all' maps to '' (all kinds);
-  // absent means a direct/breadcrumb visit and keeps the 'server' default that
-  // surfaces entry-point operations.
-  const initialKind = searchParams.get('kind')
-  const [kindFilter, setKindFilter] = useState(
-    initialKind === null ? 'server' : initialKind === 'all' ? '' : initialKind,
-  )
+  // carries its "Entry points / All spans" toggle.
+  const [kindFilter, setKindFilter] = useState(() => parseKindParam(searchParams.get('kind')))
 
   const { data, loading, refresh } = useRangeQuery(`${service}|${range}|${kindFilter}`, async () => {
     if (!service) return { operations: [] as OperationSummary[], timeseries: [] as TimeseriesBucket[] }
@@ -121,29 +118,13 @@ export function OperationsPage(): ReactElement {
               }}
             />
           </div>
-          <select
+          <SpanKindFilter
             value={kindFilter}
-            onChange={(e) => {
-              setKindFilter(e.target.value)
-              setSearchParams({ kind: e.target.value || 'all' }, { replace: true })
+            onChange={(kind) => {
+              setKindFilter(kind)
+              setSearchParams({ kind: kindToParam(kind) }, { replace: true })
             }}
-            style={{
-              background: 'var(--surface)',
-              border: '1px solid var(--border)',
-              borderRadius: 6,
-              padding: '6px 10px',
-              color: 'var(--text)',
-              fontSize: 13,
-              outline: 'none',
-            }}
-          >
-            <option value="">All</option>
-            <option value="consumer">Consumer</option>
-            <option value="server">Entry points (server)</option>
-            <option value="internal">Internal</option>
-            <option value="client">Outbound (client)</option>
-            <option value="producer">Producer</option>
-          </select>
+          />
           <AutoRefresh value={refreshInterval} onChange={setRefreshInterval} onRefresh={refresh} />
           <TimeRangeSelector value={range} onChange={setRange} />
         </div>

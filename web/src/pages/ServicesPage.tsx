@@ -10,6 +10,7 @@ import { formatDuration, formatErrorRate, errorRateColor, formatCount } from '..
 import { useTimeRange } from '../contexts/useTimeRange'
 import { SourceLabel } from '../components/SourceLabel'
 import { useRangeQuery } from '../utils/useRangeQuery'
+import { kindToParam } from '../utils/spanKind'
 import { useSortableRows } from '../utils/useSortableRows'
 
 const APDEX_T_US = 500_000 // 500ms default threshold
@@ -226,7 +227,7 @@ export function ServicesPage(): ReactElement {
                     <tr
                       key={svc.service}
                       style={{ cursor: 'pointer' }}
-                      onClick={() => navigate(`/services/${encodeURIComponent(svc.service)}?kind=${serverOnly ? 'server' : 'all'}`)}
+                      onClick={() => navigate(`/services/${encodeURIComponent(svc.service)}?kind=${kindToParam(serverOnly ? 'server' : '')}`)}
                     >
                       <td>
                         <span style={{ fontWeight: 600, color: 'var(--accent)' }}>{svc.service}</span>
