@@ -70,6 +70,8 @@ jobs:
 
   test:
     runs-on: [self-hosted, build]
+    # Measured 30 to 35 s before the cap.
+    timeout-minutes: 20
     steps:
       - name: Reclaim workspace (clear read-only Go cache from prior runs)
         shell: bash
@@ -106,6 +108,8 @@ jobs:
 
   quality-backend:
     runs-on: [self-hosted, build]
+    # Measured 9 to 10 min before the cap; the race shards run two at a time now, so the limit is set at six times that.
+    timeout-minutes: 60
     steps:
       - name: Reclaim workspace (clear read-only Go cache from prior runs)
         shell: bash
@@ -197,6 +201,8 @@ jobs:
 
   frontend-lint:
     runs-on: [self-hosted, build]
+    # Measured 20 s.
+    timeout-minutes: 15
     steps:
       - name: Reclaim workspace (clear read-only Go cache from prior runs)
         shell: bash
@@ -229,6 +235,8 @@ jobs:
 
   frontend-test:
     runs-on: [self-hosted, build]
+    # Measured 1 to 7 min; vitest was already capped at 2 workers.
+    timeout-minutes: 20
     steps:
       - name: Reclaim workspace (clear read-only Go cache from prior runs)
         shell: bash

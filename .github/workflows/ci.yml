@@ -24,6 +24,8 @@ jobs:
 
   code:
     runs-on: [self-hosted, build]
+    # Slowest measured run was 24 min without the cap (host load above 200); the limit is about twice that.
+    timeout-minutes: 45
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     steps:
       - uses: actions/checkout@v6
@@ -205,6 +207,8 @@ jobs:
 
   quality:
     runs-on: [self-hosted, build]
+    # Slowest measured run was 21 min with the cap (host load above 200); the limit is about twice that.
+    timeout-minutes: 45
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     steps:
       - uses: actions/checkout@v6
