@@ -175,7 +175,7 @@ func TestNewRedisQueue(t *testing.T) {
 		_, mr := newTestQueue(t)
 		addr := mr.Addr()
 		mr.Close()
-		if _, err := NewRedisQueue("redis://" + addr); err == nil || !strings.Contains(err.Error(), "redis ping") {
+		if _, err := NewRedisQueue("redis://" + addr + fastRetry); err == nil || !strings.Contains(err.Error(), "redis ping") {
 			t.Fatalf("error = %v, want a ping failure", err)
 		}
 	})

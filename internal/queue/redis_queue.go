@@ -62,6 +62,7 @@ func NewRedisQueue(redisURL string) (*RedisQueue, error) {
 	if err != nil {
 		return nil, fmt.Errorf("queue: parse redis url: %w", err)
 	}
+	tuneOptions(opts)
 	client := redis.NewClient(opts)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -82,6 +83,7 @@ func NewRedisQueueWithRetry(ctx context.Context, redisURL string) (*RedisQueue, 
 	if err != nil {
 		return nil, fmt.Errorf("queue: parse redis url: %w", err)
 	}
+	tuneOptions(opts)
 
 	backoff := time.Second
 	for {

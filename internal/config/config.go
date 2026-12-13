@@ -217,6 +217,8 @@ type Config struct {
 	ReadBudgetSeconds            int // SPANBARN_READ_BUDGET_SECONDS — bound on every API GET; 0 = off
 	RedisURL                     string
 	RedisQueueURL                string // SPANBARN_REDIS_QUEUE_URL — write queue Redis (separate from cache)
+	QueueStallMS                 int    // SPANBARN_QUEUE_STALL_MS — a queue round trip slower than this within an hour files one ERROR
+	QueueStallTimeoutsPerHour    int    // SPANBARN_QUEUE_STALL_TIMEOUTS_PER_HOUR — more queue timeouts than this within an hour files one ERROR
 	CacheTTLSeconds              int
 	Mode                         string // "standalone" (default), "reader", "writer", or "ingest" (legacy)
 	WriterURL                    string // URL of writer pod, used when Mode=ingest (legacy)
@@ -345,18 +347,20 @@ func Load() Config {
 			SiteKey: os.Getenv("SPANBARN_BRANDTRACE_SITE_KEY"),
 			SDKURL:  getenv("SPANBARN_BRANDTRACE_SDK_URL", DefaultBrandTraceSDKURL),
 		},
-		Environment:         getenv("SPANBARN_ENVIRONMENT", "development"),
-		LoginRatePerMinute:  getenvInt("SPANBARN_LOGIN_RATE_PER_MINUTE", 10),
-		IngestRatePerMinute: getenvInt("SPANBARN_INGEST_RATE_PER_MINUTE", 1000),
-		APIRatePerMinute:    getenvInt("SPANBARN_API_RATE_PER_MINUTE", 300),
-		MetricsToken:        os.Getenv("SPANBARN_METRICS_TOKEN"),
-		QueryTimeoutSeconds: getenvInt("SPANBARN_QUERY_TIMEOUT_SECONDS", 30),
-		ReadBudgetSeconds:   getenvIntAllowZero("SPANBARN_READ_BUDGET_SECONDS", 10),
-		RedisURL:            os.Getenv("SPANBARN_REDIS_URL"),
-		RedisQueueURL:       os.Getenv("SPANBARN_REDIS_QUEUE_URL"),
-		CacheTTLSeconds:     getenvInt("SPANBARN_CACHE_TTL_SECONDS", 30),
-		Mode:                getenv("SPANBARN_MODE", "standalone"),
-		WriterURL:           os.Getenv("SPANBARN_WRITER_URL"),
+		Environment:               getenv("SPANBARN_ENVIRONMENT", "development"),
+		LoginRatePerMinute:        getenvInt("SPANBARN_LOGIN_RATE_PER_MINUTE", 10),
+		IngestRatePerMinute:       getenvInt("SPANBARN_INGEST_RATE_PER_MINUTE", 1000),
+		APIRatePerMinute:          getenvInt("SPANBARN_API_RATE_PER_MINUTE", 300),
+		MetricsToken:              os.Getenv("SPANBARN_METRICS_TOKEN"),
+		QueryTimeoutSeconds:       getenvInt("SPANBARN_QUERY_TIMEOUT_SECONDS", 30),
+		ReadBudgetSeconds:         getenvIntAllowZero("SPANBARN_READ_BUDGET_SECONDS", 10),
+		RedisURL:                  os.Getenv("SPANBARN_REDIS_URL"),
+		RedisQueueURL:             os.Getenv("SPANBARN_REDIS_QUEUE_URL"),
+		QueueStallMS:              getenvInt("SPANBARN_QUEUE_STALL_MS", 5000),
+		QueueStallTimeoutsPerHour: getenvInt("SPANBARN_QUEUE_STALL_TIMEOUTS_PER_HOUR", 10),
+		CacheTTLSeconds:           getenvInt("SPANBARN_CACHE_TTL_SECONDS", 30),
+		Mode:                      getenv("SPANBARN_MODE", "standalone"),
+		WriterURL:                 os.Getenv("SPANBARN_WRITER_URL"),
 		OIDC: OIDCConfig{
 			Issuer:                os.Getenv("SPANBARN_OIDC_ISSUER"),
 			ClientID:              os.Getenv("SPANBARN_OIDC_CLIENT_ID"),

@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"testing"
+	"time"
 
 	"github.com/wiebe-xyz/spanbarn/internal/model"
 	"github.com/wiebe-xyz/spanbarn/internal/spool"
@@ -106,17 +107,81 @@ func TestRedisForwarderShutdownInterruptedPublishIsNotAnError(t *testing.T) {
 	}
 }
 
-// A publish that fails while the process is running still logs ERROR.
-func TestRedisForwarderPublishFailureWhileRunningIsAnError(t *testing.T) {
+// A publish that fails while the process is running is a WARN at first: the
+// queue client already retried for 10 s or more and the spool keeps the batch,
+// so a stall on the node under Redis files nothing. A failure that lasts a
+// minute logs ERROR.
+func TestRedisForwarderPublishFailureIsWarnUntilItLasts(t *testing.T) {
 	sp := spoolWith(t, 3)
 	rec := &levelRecorder{max: slog.LevelDebug}
-	f := &RedisForwarder{spool: sp, queue: &fakePublisher{fail: errors.New("down")}, logger: slog.New(rec)}
+	clock := time.Date(2026, 12, 12, 4, 0, 0, 0, time.UTC)
+	f := &RedisForwarder{spool: sp, queue: &fakePublisher{fail: errors.New("down")}, logger: slog.New(rec),
+		now: func() time.Time { return clock }}
 
 	if _, _, err := f.forwardBatch(context.Background(), 0); err == nil {
 		t.Fatal("forwardBatch returned no error")
 	}
+	if rec.max != slog.LevelWarn {
+		t.Errorf("first failure logged at %v, want WARN", rec.max)
+	}
+	clock = clock.Add(59 * time.Second)
+	f.forwardBatch(context.Background(), 0)
+	if rec.max >= slog.LevelError {
+		t.Errorf("failure after 59 s logged at %v, want below ERROR", rec.max)
+	}
+	clock = clock.Add(2 * time.Second)
+	f.forwardBatch(context.Background(), 0)
 	if rec.max < slog.LevelError {
-		t.Errorf("logged at %v, want ERROR", rec.max)
+		t.Errorf("failure after 61 s logged at %v, want ERROR", rec.max)
+	}
+	if cur, _ := sp.LoadCursor(); cur != 0 {
+		t.Errorf("cursor moved to %d, the batch must stay in the spool", cur)
+	}
+}
+
+// After a run of failures the next publish that works logs one INFO line and
+// clears the run, so a later failure starts at WARN again.
+func TestRedisForwarderRecoversAfterFailures(t *testing.T) {
+	sp := spoolWith(t, 3)
+	rec := &levelRecorder{max: slog.LevelDebug}
+	clock := time.Date(2026, 12, 12, 4, 0, 0, 0, time.UTC)
+	pub := &fakePublisher{fail: errors.New("down")}
+	f := &RedisForwarder{spool: sp, queue: pub, logger: slog.New(rec), now: func() time.Time { return clock }}
+
+	f.forwardBatch(context.Background(), 0)
+	clock = clock.Add(10 * time.Second)
+	pub.fail = nil
+	if _, n, err := f.forwardBatch(context.Background(), 0); err != nil || n != 3 {
+		t.Fatalf("forwardBatch after recovery = %d, %v; want 3 and no error", n, err)
+	}
+	if rec.max != slog.LevelWarn {
+		t.Errorf("highest level over the run = %v, want WARN (the recovery line is INFO)", rec.max)
+	}
+	if f.failures.attempts != 0 || !f.failures.since.IsZero() {
+		t.Errorf("failure run not cleared: %+v", f.failures)
+	}
+}
+
+func TestPublishFailuresReportErrorOncePerInterval(t *testing.T) {
+	var p publishFailures
+	t0 := time.Date(2026, 12, 12, 4, 0, 0, 0, time.UTC)
+	if got := p.failed(t0); got != slog.LevelWarn {
+		t.Fatalf("first = %v", got)
+	}
+	if got := p.failed(t0.Add(sustainedFailure)); got != slog.LevelError {
+		t.Errorf("at the sustained mark = %v, want ERROR", got)
+	}
+	if got := p.failed(t0.Add(sustainedFailure + time.Minute)); got != slog.LevelWarn {
+		t.Errorf("a minute after an ERROR = %v, want WARN", got)
+	}
+	if got := p.failed(t0.Add(sustainedFailure + failureReportInterval)); got != slog.LevelError {
+		t.Errorf("an interval after the ERROR = %v, want ERROR", got)
+	}
+	if attempts, _ := p.ok(t0); attempts != 4 {
+		t.Errorf("attempts = %d, want 4", attempts)
+	}
+	if attempts, _ := p.ok(t0); attempts != 0 {
+		t.Errorf("ok with no run = %d, want 0", attempts)
 	}
 }
 

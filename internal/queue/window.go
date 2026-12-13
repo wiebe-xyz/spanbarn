@@ -104,3 +104,26 @@ func (q *RedisQueue) Window(at time.Time) WindowStats {
 	}
 	return s.WindowStats
 }
+
+// Recent returns what this process's queue client saw during the last d up to
+// now, at five-minute granularity: counts are summed over the windows that start
+// at or after now-d, and MaxMs is the largest of them. A d beyond the two hours
+// kept reads as two hours.
+func (q *RedisQueue) Recent(now time.Time, d time.Duration) WindowStats {
+	from := now.Add(-d).Unix() / windowSeconds * windowSeconds
+	to := now.Unix() / windowSeconds * windowSeconds
+	h := q.window
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var out WindowStats
+	for _, s := range h.slots {
+		if s.start == 0 || s.start < from || s.start > to {
+			continue
+		}
+		out.Commands += s.Commands
+		out.Errors += s.Errors
+		out.Timeouts += s.Timeouts
+		out.MaxMs = max(out.MaxMs, s.MaxMs)
+	}
+	return out
+}

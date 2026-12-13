@@ -32,6 +32,8 @@ spec:
               command: ["redis-cli", "ping"]
             initialDelaySeconds: 3
             periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
           # TCP check: redis answers PING with a LOADING error while it reads a
           # large dataset, so an exec ping could kill a healthy but slow start.
           livenessProbe:

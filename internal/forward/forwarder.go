@@ -127,6 +127,10 @@ type RedisForwarder struct {
 	droppedSpans   int64
 	lastDropCause  error
 	lastDropReport time.Time
+
+	failures publishFailures
+	// now is the clock; nil reads time.Now. Tests set it.
+	now func() time.Time
 }
 
 // SetLedger makes the forwarder count the spans it drops. Call it before Run.
@@ -215,7 +219,7 @@ func (f *RedisForwarder) forwardBatch(ctx context.Context, cursor int64) (int64,
 		return cursor, 0, nil
 	}
 
-	pubCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	pubCtx, cancel := context.WithTimeout(ctx, publishTimeout)
 	err = f.queue.Publish(pubCtx, records)
 	cancel()
 	if err != nil {
@@ -226,7 +230,9 @@ func (f *RedisForwarder) forwardBatch(ctx context.Context, cursor int64) (int64,
 			return cursor, 0, err
 		}
 		if !isQueueFullError(err) {
-			f.logger.Error("redis forwarder: publish failed, will retry", "error", err, "count", len(records))
+			// The queue client has already retried over 10 s or more, and the
+			// spool keeps the batch. Only a failure that lasts reaches ERROR.
+			f.logger.Log(ctx, f.failures.failed(f.clock()), "redis forwarder: publish failed, will retry", "error", err, "count", len(records))
 			return cursor, 0, err
 		}
 		// Redis is at maxmemory, so this batch is dropped to shed load. The write
@@ -235,6 +241,9 @@ func (f *RedisForwarder) forwardBatch(ctx context.Context, cursor int64) (int64,
 		f.dropBatch(records, err)
 	}
 
+	if attempts, lasted := f.failures.ok(f.clock()); attempts > 0 {
+		f.logger.Info("redis forwarder: publish recovered", "failed_attempts", attempts, "lasted", lasted.Round(time.Second).String())
+	}
 	if err := f.spool.SaveCursor(newCursor); err != nil {
 		f.logger.Error("redis forwarder: failed to save cursor", "error", err)
 	}
