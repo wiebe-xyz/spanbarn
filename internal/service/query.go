@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"log/slog"
-	"sort"
 	"time"
 
 	"go.opentelemetry.io/otel"
@@ -11,6 +10,7 @@ import (
 	"github.com/wiebe-xyz/spanbarn/internal/cache"
 	"github.com/wiebe-xyz/spanbarn/internal/model"
 	"github.com/wiebe-xyz/spanbarn/internal/repository"
+	"github.com/wiebe-xyz/spanbarn/internal/spanhist"
 )
 
 var tracer = otel.Tracer("spanbarn/query")
@@ -117,21 +117,20 @@ func (s *QueryService) Cache() *cache.Cache {
 
 // --- Shared helpers ---
 
-func computePercentiles(durations []int64) (p50, p95, p99 int64) {
-	if len(durations) == 0 {
-		return 0, 0, 0
-	}
-	sort.Slice(durations, func(i, j int) bool { return durations[i] < durations[j] })
-	p50 = durations[percentileIndex(len(durations), 50)]
-	p95 = durations[percentileIndex(len(durations), 95)]
-	p99 = durations[percentileIndex(len(durations), 99)]
-	return
+// histPercentiles is the one place that turns a duration histogram into the
+// p50/p95/p99 every list shows: nearest rank, interpolated inside the bin that
+// holds the rank (spanhist.Hist.Percentile).
+func histPercentiles(h spanhist.Hist) (p50, p95, p99 int64) {
+	return h.Percentile(50), h.Percentile(95), h.Percentile(99)
 }
 
-func percentileIndex(n, pct int) int {
-	idx := (n * pct) / 100
-	if idx >= n {
-		idx = n - 1
+// computePercentiles is histPercentiles for durations read one by one rather
+// than as a stored histogram, so a list built from raw spans and a list built
+// from rollups rank the same way. It leaves durations unsorted.
+func computePercentiles(durations []int64) (p50, p95, p99 int64) {
+	var h spanhist.Hist
+	for _, d := range durations {
+		h.Observe(d)
 	}
-	return idx
+	return histPercentiles(h)
 }

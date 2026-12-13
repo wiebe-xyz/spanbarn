@@ -19,7 +19,7 @@ func (h *queryHandlers) handleServices(w http.ResponseWriter, r *http.Request) {
 	ctx, span := apiTracer.Start(r.Context(), "api.query.services")
 	defer span.End()
 
-	from, to, ok := parseGetTimeRange(w, r)
+	scope, ok := parseGetScope(w, r)
 	if !ok {
 		return
 	}
@@ -29,10 +29,9 @@ func (h *queryHandlers) handleServices(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	projectID := parseInt64Param(r, "project_id", 0)
 	serverOnly := r.URL.Query().Get("server_only") == "true"
 
-	services, err := h.svc.ListServices(ctx, projectID, from, to, serverOnly)
+	services, err := h.svc.ListServices(ctx, scope.ProjectID, scope.From, scope.To, serverOnly)
 	writeQueryJSON(w, r, services, err)
 }
 
@@ -52,7 +51,7 @@ func (h *queryHandlers) handleOperations(w http.ResponseWriter, r *http.Request)
 	}
 	span.SetAttributes(attribute.String("service", svcName))
 
-	from, to, err := parseTimeRange(r)
+	scope, err := parseQueryScope(r)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid time range", err.Error())
 		return
@@ -65,7 +64,7 @@ func (h *queryHandlers) handleOperations(w http.ResponseWriter, r *http.Request)
 
 	kind := r.URL.Query().Get("kind")
 
-	ops, err := h.svc.ListOperations(ctx, parseInt64Param(r, "project_id", 0), svcName, from, to, kind)
+	ops, err := h.svc.ListOperations(ctx, scope.ProjectID, svcName, scope.From, scope.To, kind)
 	writeQueryJSON(w, r, ops, err)
 }
 
@@ -89,7 +88,7 @@ func (h *queryHandlers) handleTimeseries(w http.ResponseWriter, r *http.Request)
 		attribute.String("operation", opName),
 	)
 
-	from, to, err := parseTimeRange(r)
+	scope, err := parseQueryScope(r)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid time range", err.Error())
 		return
@@ -106,7 +105,7 @@ func (h *queryHandlers) handleTimeseries(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	ts, err := h.svc.GetTimeseries(ctx, parseInt64Param(r, "project_id", 0), svcName, opName, from, to, interval)
+	ts, err := h.svc.GetTimeseries(ctx, scope.ProjectID, svcName, opName, scope.From, scope.To, interval)
 	writeQueryJSON(w, r, ts, err)
 }
 
@@ -114,7 +113,7 @@ func (h *queryHandlers) handleTraces(w http.ResponseWriter, r *http.Request) {
 	ctx, span := apiTracer.Start(r.Context(), "api.query.traces")
 	defer span.End()
 
-	from, to, ok := parseGetTimeRange(w, r)
+	scope, ok := parseGetScope(w, r)
 	if !ok {
 		return
 	}
@@ -133,16 +132,16 @@ func (h *queryHandlers) handleTraces(w http.ResponseWriter, r *http.Request) {
 		Expr:              expr,
 		HasRoot:           hasRoot,
 		HasOrphans:        orphans,
-		ProjectID:         parseInt64Param(r, "project_id", 0),
-		Service:           r.URL.Query().Get("service"),
+		ProjectID:         scope.ProjectID,
+		Service:           scope.Service,
 		Operation:         r.URL.Query().Get("operation"),
 		Status:            r.URL.Query().Get("status"),
 		MinDurationUs:     parseInt64Param(r, "min_duration_us", 0),
 		MinSpans:          parseIntParam(r, "min_spans", 0),
 		RootOnly:          r.URL.Query().Get("root_only") == "true",
 		ExcludeOperations: r.URL.Query()["exclude_operation"],
-		From:              from,
-		To:                to,
+		From:              scope.From,
+		To:                scope.To,
 		Limit:             limit,
 		Offset:            parseIntParam(r, "offset", 0),
 	}
@@ -160,7 +159,7 @@ func (h *queryHandlers) handleTraceGroups(w http.ResponseWriter, r *http.Request
 	ctx, span := apiTracer.Start(r.Context(), "api.query.trace_groups")
 	defer span.End()
 
-	from, to, ok := parseGetTimeRange(w, r)
+	scope, ok := parseGetScope(w, r)
 	if !ok {
 		return
 	}
@@ -171,13 +170,13 @@ func (h *queryHandlers) handleTraceGroups(w http.ResponseWriter, r *http.Request
 	}
 
 	filter := service.TraceSearchFilter{
-		ProjectID:         parseInt64Param(r, "project_id", 0),
-		Service:           r.URL.Query().Get("service"),
+		ProjectID:         scope.ProjectID,
+		Service:           scope.Service,
 		Status:            r.URL.Query().Get("status"),
 		MinDurationUs:     parseInt64Param(r, "min_duration_us", 0),
 		ExcludeOperations: r.URL.Query()["exclude_operation"],
-		From:              from,
-		To:                to,
+		From:              scope.From,
+		To:                scope.To,
 	}
 
 	groups, err := h.svc.ListTraceGroups(ctx, filter)
@@ -217,7 +216,7 @@ func (h *queryHandlers) handleDependencies(w http.ResponseWriter, r *http.Reques
 	ctx, span := apiTracer.Start(r.Context(), "api.query.dependencies")
 	defer span.End()
 
-	from, to, ok := parseGetTimeRange(w, r)
+	scope, ok := parseGetScope(w, r)
 	if !ok {
 		return
 	}
@@ -227,9 +226,7 @@ func (h *queryHandlers) handleDependencies(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	svcFilter := r.URL.Query().Get("service")
-
-	deps, coverage, err := h.svc.ListDependencies(ctx, parseInt64Param(r, "project_id", 0), from, to, svcFilter)
+	deps, coverage, err := h.svc.ListDependencies(ctx, scope.ProjectID, scope.From, scope.To, scope.Service)
 	writeQueryJSONCovered(w, r, deps, coverage, err)
 }
 
@@ -237,7 +234,7 @@ func (h *queryHandlers) handleDependencyTraces(w http.ResponseWriter, r *http.Re
 	ctx, span := apiTracer.Start(r.Context(), "api.query.dependency_traces")
 	defer span.End()
 
-	from, to, ok := parseGetTimeRange(w, r)
+	scope, ok := parseGetScope(w, r)
 	if !ok {
 		return
 	}
@@ -254,7 +251,7 @@ func (h *queryHandlers) handleDependencyTraces(w http.ResponseWriter, r *http.Re
 		limit = 100
 	}
 
-	traces, err := h.svc.GetDependencyTraces(ctx, parseInt64Param(r, "project_id", 0), target, targetType, from, to, limit)
+	traces, err := h.svc.GetDependencyTraces(ctx, scope.ProjectID, target, targetType, scope.From, scope.To, limit)
 	writeQueryJSON(w, r, traces, err)
 }
 
@@ -262,14 +259,12 @@ func (h *queryHandlers) handleDatabaseQueries(w http.ResponseWriter, r *http.Req
 	ctx, span := apiTracer.Start(r.Context(), "api.query.database")
 	defer span.End()
 
-	from, to, ok := parseGetTimeRange(w, r)
+	scope, ok := parseGetScope(w, r)
 	if !ok {
 		return
 	}
 
-	svcFilter := r.URL.Query().Get("service")
-
-	queries, coverage, err := h.svc.ListDatabaseQueries(ctx, parseInt64Param(r, "project_id", 0), from, to, svcFilter)
+	queries, coverage, err := h.svc.ListDatabaseQueries(ctx, scope.ProjectID, scope.From, scope.To, scope.Service)
 	writeQueryJSONCovered(w, r, queries, coverage, err)
 }
 
@@ -277,7 +272,7 @@ func (h *queryHandlers) handleDatabaseQueryDetail(w http.ResponseWriter, r *http
 	ctx, span := apiTracer.Start(r.Context(), "api.query.database_detail")
 	defer span.End()
 
-	from, to, ok := parseGetTimeRange(w, r)
+	scope, ok := parseGetScope(w, r)
 	if !ok {
 		return
 	}
@@ -287,9 +282,8 @@ func (h *queryHandlers) handleDatabaseQueryDetail(w http.ResponseWriter, r *http
 		writeError(w, http.StatusBadRequest, "missing pattern parameter", "")
 		return
 	}
-	svcFilter := r.URL.Query().Get("service")
 
-	spans, err := h.svc.GetDatabaseQuerySpans(ctx, parseInt64Param(r, "project_id", 0), from, to, pattern, svcFilter)
+	spans, err := h.svc.GetDatabaseQuerySpans(ctx, scope.ProjectID, scope.From, scope.To, pattern, scope.Service)
 	writeQueryJSON(w, r, spans, err)
 }
 
@@ -297,7 +291,7 @@ func (h *queryHandlers) handleServiceMap(w http.ResponseWriter, r *http.Request)
 	ctx, span := apiTracer.Start(r.Context(), "api.query.service_map")
 	defer span.End()
 
-	from, to, ok := parseGetTimeRange(w, r)
+	scope, ok := parseGetScope(w, r)
 	if !ok {
 		return
 	}
@@ -307,9 +301,7 @@ func (h *queryHandlers) handleServiceMap(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	projectID := parseInt64Param(r, "project_id", 0)
-
-	sm, err := h.svc.GetServiceMap(ctx, projectID, from, to)
+	sm, err := h.svc.GetServiceMap(ctx, scope.ProjectID, scope.From, scope.To)
 	writeQueryJSON(w, r, sm, err)
 }
 
@@ -317,14 +309,12 @@ func (h *queryHandlers) handleWebVitals(w http.ResponseWriter, r *http.Request) 
 	ctx, span := apiTracer.Start(r.Context(), "api.query.web_vitals")
 	defer span.End()
 
-	from, to, ok := parseGetTimeRange(w, r)
+	scope, ok := parseGetScope(w, r)
 	if !ok {
 		return
 	}
 
-	svcFilter := r.URL.Query().Get("service")
-
-	vitals, err := h.svc.GetWebVitals(ctx, svcFilter, from, to)
+	vitals, err := h.svc.GetWebVitals(ctx, scope.Service, scope.From, scope.To)
 	writeQueryJSON(w, r, vitals, err)
 }
 
@@ -332,12 +322,11 @@ func (h *queryHandlers) handleWebVitalsTimeseries(w http.ResponseWriter, r *http
 	ctx, span := apiTracer.Start(r.Context(), "api.query.web_vitals_timeseries")
 	defer span.End()
 
-	from, to, ok := parseGetTimeRange(w, r)
+	scope, ok := parseGetScope(w, r)
 	if !ok {
 		return
 	}
 
-	svcFilter := r.URL.Query().Get("service")
 	page := r.URL.Query().Get("page")
 	metric := r.URL.Query().Get("metric")
 	if metric == "" {
@@ -347,7 +336,7 @@ func (h *queryHandlers) handleWebVitalsTimeseries(w http.ResponseWriter, r *http
 
 	interval := parseInterval(r.URL.Query().Get("interval"))
 
-	ts, err := h.svc.GetWebVitalsTimeseries(ctx, svcFilter, page, metric, from, to, interval)
+	ts, err := h.svc.GetWebVitalsTimeseries(ctx, scope.Service, page, metric, scope.From, scope.To, interval)
 	writeQueryJSON(w, r, ts, err)
 }
 
@@ -400,20 +389,4 @@ func writeListJSON[T any](w http.ResponseWriter, r *http.Request, what string, l
 		list = []T{}
 	}
 	writeJSON(w, http.StatusOK, list)
-}
-
-// parseGetTimeRange runs the preamble shared by the GET query handlers: it
-// enforces the GET method and parses the ?from/?to range, writing the
-// appropriate error response and returning ok=false on failure.
-func parseGetTimeRange(w http.ResponseWriter, r *http.Request) (from, to time.Time, ok bool) {
-	if r.Method != http.MethodGet {
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed", "")
-		return
-	}
-	f, t, err := parseTimeRange(r)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid time range", err.Error())
-		return
-	}
-	return f, t, true
 }
