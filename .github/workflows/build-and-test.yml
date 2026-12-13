@@ -69,7 +69,7 @@ jobs:
             .
 
   test:
-    runs-on: [self-hosted, build]
+    runs-on: [self-hosted, mac-mini]
     # Measured 30 to 35 s before the cap.
     timeout-minutes: 20
     steps:
@@ -107,7 +107,7 @@ jobs:
           path: coverage.out
 
   quality-backend:
-    runs-on: [self-hosted, build]
+    runs-on: [self-hosted, mac-mini]
     # Measured 9 to 10 min before the cap; the race shards run two at a time now, so the limit is set at six times that.
     timeout-minutes: 60
     steps:
@@ -200,7 +200,7 @@ jobs:
         run: bash scripts/quality-gate.sh
 
   frontend-lint:
-    runs-on: [self-hosted, build]
+    runs-on: [self-hosted, mac-mini]
     # Measured 20 s.
     timeout-minutes: 15
     steps:
@@ -234,7 +234,7 @@ jobs:
         run: pnpm --filter @spanbarn/web lint
 
   frontend-test:
-    runs-on: [self-hosted, build]
+    runs-on: [self-hosted, mac-mini]
     # Measured 1 to 7 min; vitest was already capped at 2 workers.
     timeout-minutes: 20
     steps:
