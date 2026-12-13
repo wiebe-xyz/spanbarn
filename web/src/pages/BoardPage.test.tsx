@@ -125,7 +125,7 @@ describe('BoardPage', () => {
     const card = await screen.findByTestId('panel')
     expect(await within(card).findByTestId('metric-chart')).toHaveTextContent('logs')
 
-    const [name, from, to, , , projectId, groupBy] = mocked.getMetricSeries.mock.calls[0]
+    const { name, from, to, projectId, groupBy } = mocked.getMetricSeries.mock.calls[0][0]
     expect([name, projectId, groupBy]).toEqual(['spanbarn.retention.deleted', 7, ['table']])
     expect(Date.parse(to) - Date.parse(from)).toBe(24 * 3600_000)
     expect(mocked.analyze).not.toHaveBeenCalled()

@@ -143,14 +143,15 @@ export function PromptDetailPage(): ReactElement {
     setLoading(true)
     const { from, to } = getTimeRange(range)
     return api
-      .getPromptDetail(
-        from, to,
-        decodeURIComponent(name),
-        model || undefined,
-        service || undefined,
-        statusFilter || undefined,
-        finishReasonFilter || undefined,
-      )
+      .getPromptDetail({
+        from,
+        to,
+        name: decodeURIComponent(name),
+        model: model || undefined,
+        service: service || undefined,
+        status: statusFilter || undefined,
+        finishReason: finishReasonFilter || undefined,
+      })
       .then((data) => { setRecords(data ?? []) })
       .catch(() => {})
       .finally(() => { setLoading(false) })

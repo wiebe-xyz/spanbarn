@@ -44,7 +44,7 @@ export function MetricsPage(): ReactElement {
       const id = ++seriesIdRef.current
       const { from, to } = getTimeRange(range)
       try {
-        const resp = await api.getMetricSeries(name, from, to, undefined, undefined, 0, gb)
+        const resp = await api.getMetricSeries({ name, from, to, groupBy: gb })
         if (id === seriesIdRef.current) setSeries(resp ?? null)
       } catch {
         // handled by client

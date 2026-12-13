@@ -209,6 +209,82 @@ describe('api methods construct correct URLs', () => {
     }
   })
 
+  async function urlOf(call: () => Promise<unknown>): Promise<string> {
+    mockFetch.mockClear()
+    await call()
+    // fetchJSON adds the selected environment last; the scope helpers' own order is what is pinned here.
+    return (mockFetch.mock.calls[0][0] as string).replace(/&environment=[^&]*$/, '')
+  }
+
+  it('scope helpers send their fields in a fixed order, snake_cased, leaving zero and unset ones out where they always did', async () => {
+    const { api } = await import('./client')
+    const F = '2024-01-01T00:00:00Z'
+    const T = '2024-01-02T00:00:00Z'
+    const range = { from: F, to: T }
+    const w = `from=${encodeURIComponent(F)}&to=${encodeURIComponent(T)}`
+
+    expect(
+      await urlOf(() =>
+        api.getDashboardCounts({ ...range, projectId: 0, service: 'api', minDurationUs: 0, maxDurationUs: 500 }, 'service', true),
+      ),
+    ).toBe(`/api/v1/dashboard/counts?${w}&service=api&max_duration_us=500&group_by=service&root_only=true`)
+    expect(await urlOf(() => api.getOrphanSpans({ ...range, projectId: 0, limit: 5 }))).toBe(
+      `/api/v1/trace-health/orphan-spans?project_id=0&${w}&limit=5`,
+    )
+    expect(
+      await urlOf(() => api.getAttributes({ ...range, projectId: 7, spanName: 'GET /a', key: 'k', maxSpans: 100 })),
+    ).toBe(`/api/v1/attributes?project_id=7&${w}&span_name=GET%20%2Fa&key=k&max_spans=100`)
+    expect(
+      await urlOf(() => api.compareAttributes({ ...range, projectId: 7, selection: '{"a":1}', top: 5 })),
+    ).toBe(`/api/v1/attributes/compare?project_id=7&${w}&selection=%7B%22a%22%3A1%7D&top=5`)
+    expect(
+      await urlOf(() => api.getHeatmap({ ...range, projectId: 7, timeBuckets: 40, durationBuckets: 20, maxSpans: 9 })),
+    ).toBe(`/api/v1/heatmap?project_id=7&${w}&time_buckets=40&duration_buckets=20&max_spans=9`)
+    expect(
+      await urlOf(() =>
+        api.analyze({
+          ...range,
+          projectId: 7,
+          filter: '',
+          groupBy: ['a', 'b'],
+          calcs: ['count', 'p95'],
+          orderBy: 'count',
+          asc: true,
+          limit: 0,
+          sample: 20,
+          bucket: 60,
+        }),
+      ),
+    ).toBe(
+      `/api/v1/analyze?project_id=7&${w}&group_by=a&group_by=b&calc=count&calc=p95&order_by=count&order=asc&sample=20&bucket=60`,
+    )
+  })
+
+  it('repeats a key once per value and sends label filters after the other params', async () => {
+    const { api } = await import('./client')
+    expect(await urlOf(() => api.getTraceGroups('F', 'T', undefined, undefined, undefined, undefined, ['a', 'b']))).toBe(
+      '/api/v1/traces/groups?from=F&to=T&exclude_operation=a&exclude_operation=b',
+    )
+    expect(await urlOf(() => api.getMetricTotals('m', 'F', 'T', ['a'], 7, { x: '1' }))).toBe(
+      '/api/v1/metrics/totals?name=m&from=F&to=T&project_id=7&group_by=a&label[x]=1',
+    )
+    expect(
+      await urlOf(() =>
+        api.getMetricSeries({ name: 'm', from: 'F', to: 'T', limit: 10, projectId: 7, groupBy: ['a', 'b'], labels: { 'k y': 'v/1', e: '' } }),
+      ),
+    ).toBe('/api/v1/metrics/series?name=m&from=F&to=T&limit=10&project_id=7&group_by=a%2Cb&label[k%20y]=v%2F1&label[e]=')
+    expect(await urlOf(() => api.getMetricSeries({ name: 'm', from: 'F', to: 'T' }))).toBe(
+      '/api/v1/metrics/series?name=m&from=F&to=T',
+    )
+  })
+
+  it('getPromptDetail takes one params object', async () => {
+    const { api } = await import('./client')
+    expect(
+      await urlOf(() => api.getPromptDetail({ from: 'F', to: 'T', name: 'p', model: 'm', finishReason: 'stop' })),
+    ).toBe('/api/v1/prompts/detail?from=F&to=T&name=p&model=m&finish_reason=stop')
+  })
+
   it('getTrace includes traceId in path', async () => {
     mockFetch.mockResolvedValueOnce({
       ok: true,
