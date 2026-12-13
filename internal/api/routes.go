@@ -219,40 +219,56 @@ func (s *Server) registerQueryRoutes(env *routeEnv) {
 // registerTraceQueryRoutes mounts the trace, service, dashboard and prompt
 // query endpoints served by the query service.
 func (s *Server) registerTraceQueryRoutes(env *routeEnv) {
-	apiRL, readAuth, sessionAuth := env.apiRL, env.readAuth, env.sessionAuth
 	qh := &queryHandlers{svc: s.querySvc}
 	cache60 := func(h http.Handler) http.Handler { return cacheMiddleware(60, h) }
+	read, session := env.readAuth, env.sessionAuth
 
-	s.mux.Handle("/api/v1/services", apiRL(readAuth(cache60(http.HandlerFunc(qh.handleServices)))))
-	s.mux.Handle("/api/v1/services/", apiRL(readAuth(cache60(qh))))
-	s.mux.Handle("/api/v1/traces", apiRL(readAuth(cache60(http.HandlerFunc(qh.handleTraces)))))
-	s.mux.Handle("/api/v1/spans/search", apiRL(readAuth(cache60(http.HandlerFunc(qh.handleSpanSearch)))))
-	s.mux.Handle("/api/v1/traces/groups", apiRL(readAuth(http.HandlerFunc(qh.handleTraceGroups))))
-	s.mux.Handle("/api/v1/traces/", apiRL(readAuth(http.HandlerFunc(qh.handleTraceDetail))))
-	s.mux.Handle("/api/v1/trace-health/orphan-spans", apiRL(readAuth(cache60(http.HandlerFunc(qh.handleOrphanSpans)))))
-	s.mux.Handle("/api/v1/trace-health/rootless-traces", apiRL(readAuth(cache60(http.HandlerFunc(qh.handleRootlessTraces)))))
-	s.mux.Handle("/api/v1/trace-health/single-span-traces", apiRL(readAuth(cache60(http.HandlerFunc(qh.handleSingleSpanTraces)))))
-	s.mux.Handle("/api/v1/trace-health/span-names", apiRL(readAuth(cache60(http.HandlerFunc(qh.handleSpanNames)))))
-	s.mux.Handle("/api/v1/attributes", apiRL(readAuth(cache60(http.HandlerFunc(qh.handleAttributes)))))
-	s.mux.Handle("/api/v1/attributes/compare", apiRL(readAuth(cache60(http.HandlerFunc(qh.handleAttributeCompare)))))
-	s.mux.Handle("/api/v1/heatmap", apiRL(readAuth(cache60(http.HandlerFunc(qh.handleHeatmap)))))
-	s.mux.Handle("/api/v1/environments", apiRL(readAuth(cache60(http.HandlerFunc(qh.handleEnvironments)))))
-	s.mux.Handle("/api/v1/analyze", apiRL(readAuth(cache60(http.HandlerFunc(qh.handleAnalyze)))))
-	s.mux.Handle("/api/v1/analyze/series", apiRL(readAuth(cache60(http.HandlerFunc(qh.handleAnalyzeSeries)))))
-	s.mux.Handle("/api/v1/dependencies", apiRL(readAuth(cache60(http.HandlerFunc(qh.handleDependencies)))))
-	s.mux.Handle("/api/v1/database", apiRL(readAuth(cache60(http.HandlerFunc(qh.handleDatabaseQueries)))))
-	s.mux.Handle("/api/v1/database/detail", apiRL(readAuth(http.HandlerFunc(qh.handleDatabaseQueryDetail))))
-	s.mux.Handle("/api/v1/prompts", apiRL(readAuth(cache60(http.HandlerFunc(qh.handlePrompts)))))
-	s.mux.Handle("/api/v1/span-ledger", apiRL(readAuth(cache60(http.HandlerFunc(qh.handleSpanLedger)))))
-	s.mux.Handle("/api/v1/prompts/detail", apiRL(readAuth(http.HandlerFunc(qh.handlePromptDetail))))
-	s.mux.Handle("/api/v1/service-map", apiRL(readAuth(cache60(http.HandlerFunc(qh.handleServiceMap)))))
-	s.mux.Handle("/api/v1/dashboard/counts", apiRL(readAuth(cache60(http.HandlerFunc(qh.handleDashboardCounts)))))
-	s.mux.Handle("/api/v1/dashboard/percentiles", apiRL(readAuth(cache60(http.HandlerFunc(qh.handleDashboardPercentiles)))))
-	s.mux.Handle("/api/v1/dashboard/heatmap", apiRL(readAuth(cache60(http.HandlerFunc(qh.handleDashboardHeatmap)))))
-	// Web vitals are RUM aggregates that the query service does not scope by
-	// project, so they stay session-only (not exposed by the read-key CLI).
-	s.mux.Handle("/api/v1/web-vitals", apiRL(sessionAuth(cache60(http.HandlerFunc(qh.handleWebVitals)))))
-	s.mux.Handle("/api/v1/web-vitals/timeseries", apiRL(sessionAuth(cache60(http.HandlerFunc(qh.handleWebVitalsTimeseries)))))
+	// Every route runs as apiRL(auth(cache(handler))); a nil cache leaves the
+	// response uncached, which detail endpoints want.
+	routes := []struct {
+		path  string
+		auth  func(http.Handler) http.Handler
+		cache func(http.Handler) http.Handler
+		h     http.Handler
+	}{
+		{"/api/v1/services", read, cache60, http.HandlerFunc(qh.handleServices)},
+		{"/api/v1/services/", read, cache60, qh},
+		{"/api/v1/traces", read, cache60, http.HandlerFunc(qh.handleTraces)},
+		{"/api/v1/spans/search", read, cache60, http.HandlerFunc(qh.handleSpanSearch)},
+		{"/api/v1/traces/groups", read, nil, http.HandlerFunc(qh.handleTraceGroups)},
+		{"/api/v1/traces/", read, nil, http.HandlerFunc(qh.handleTraceDetail)},
+		{"/api/v1/trace-health/orphan-spans", read, cache60, http.HandlerFunc(qh.handleOrphanSpans)},
+		{"/api/v1/trace-health/rootless-traces", read, cache60, http.HandlerFunc(qh.handleRootlessTraces)},
+		{"/api/v1/trace-health/single-span-traces", read, cache60, http.HandlerFunc(qh.handleSingleSpanTraces)},
+		{"/api/v1/trace-health/span-names", read, cache60, http.HandlerFunc(qh.handleSpanNames)},
+		{"/api/v1/attributes", read, cache60, http.HandlerFunc(qh.handleAttributes)},
+		{"/api/v1/attributes/compare", read, cache60, http.HandlerFunc(qh.handleAttributeCompare)},
+		{"/api/v1/heatmap", read, cache60, http.HandlerFunc(qh.handleHeatmap)},
+		{"/api/v1/environments", read, cache60, http.HandlerFunc(qh.handleEnvironments)},
+		{"/api/v1/analyze", read, cache60, http.HandlerFunc(qh.handleAnalyze)},
+		{"/api/v1/analyze/series", read, cache60, http.HandlerFunc(qh.handleAnalyzeSeries)},
+		{"/api/v1/dependencies", read, cache60, http.HandlerFunc(qh.handleDependencies)},
+		{"/api/v1/database", read, cache60, http.HandlerFunc(qh.handleDatabaseQueries)},
+		{"/api/v1/database/detail", read, nil, http.HandlerFunc(qh.handleDatabaseQueryDetail)},
+		{"/api/v1/prompts", read, cache60, http.HandlerFunc(qh.handlePrompts)},
+		{"/api/v1/span-ledger", read, cache60, http.HandlerFunc(qh.handleSpanLedger)},
+		{"/api/v1/prompts/detail", read, nil, http.HandlerFunc(qh.handlePromptDetail)},
+		{"/api/v1/service-map", read, cache60, http.HandlerFunc(qh.handleServiceMap)},
+		{"/api/v1/dashboard/counts", read, cache60, http.HandlerFunc(qh.handleDashboardCounts)},
+		{"/api/v1/dashboard/percentiles", read, cache60, http.HandlerFunc(qh.handleDashboardPercentiles)},
+		{"/api/v1/dashboard/heatmap", read, cache60, http.HandlerFunc(qh.handleDashboardHeatmap)},
+		// Web vitals are RUM aggregates that the query service does not scope by
+		// project, so they stay session-only (not exposed by the read-key CLI).
+		{"/api/v1/web-vitals", session, cache60, http.HandlerFunc(qh.handleWebVitals)},
+		{"/api/v1/web-vitals/timeseries", session, cache60, http.HandlerFunc(qh.handleWebVitalsTimeseries)},
+	}
+	for _, r := range routes {
+		h := r.h
+		if r.cache != nil {
+			h = r.cache(h)
+		}
+		s.mux.Handle(r.path, env.apiRL(r.auth(h)))
+	}
 }
 
 // registerManagementRoutes mounts the session-authenticated endpoints for
@@ -261,44 +277,43 @@ func (s *Server) registerManagementRoutes(env *routeEnv) {
 	if s.repo == nil || s.sessions == nil {
 		return
 	}
-	apiRL, sessionAuth := env.apiRL, env.sessionAuth
+	apiRL := env.apiRL
+	// Rate limited and session authenticated, the wrapper of every route here
+	// except alerts.
+	session := func(h http.Handler) http.Handler { return apiRL(env.sessionAuth(h)) }
 
 	// Alert endpoints: rate limited, session auth or an owner-role M2M token.
 	ah := &alertHandlers{svc: service.NewAlertService(s.repo)}
 	s.mux.Handle("/api/v1/alerts", apiRL(env.alertAuth(ah)))
 	s.mux.Handle("/api/v1/alerts/", apiRL(env.alertAuth(ah)))
 
-	// SLOs, burn alerts and status — rate limited + session auth required.
+	// Handlers that register their own paths: SLOs, burn alerts and status,
+	// boards and release markers, and per-project calculated fields.
 	slh := &sloHandlers{svc: service.NewSLOService(s.repo, slog.Default())}
-	slh.register(s.mux, func(h http.Handler) http.Handler { return apiRL(sessionAuth(h)) })
-
-	// Settings + stats endpoints — rate limited + session auth required.
-	sh := &settingsHandlers{svc: service.NewSettingsService(s.repo), dbPath: s.dbPath, spoolDir: s.spoolDir, cache: s.cache}
-	s.mux.Handle("/api/v1/settings", apiRL(sessionAuth(sh)))
-	s.mux.Handle("/api/v1/stats/db-size", apiRL(sessionAuth(sh)))
-	s.mux.Handle("/api/v1/stats/counts", apiRL(sessionAuth(sh)))
-	s.mux.Handle("/api/v1/stats/runtime", apiRL(sessionAuth(sh)))
-
-	// Saved queries endpoints — rate limited + session auth required.
-	sqh := &savedQueryHandlers{svc: service.NewSavedQueryService(s.repo)}
-	s.mux.Handle("/api/v1/saved-queries", apiRL(sessionAuth(sqh)))
-	s.mux.Handle("/api/v1/saved-queries/", apiRL(sessionAuth(sqh)))
-
-	// Boards and release markers — rate limited + session auth required.
+	slh.register(s.mux, session)
 	bh := &boardHandlers{svc: service.NewBoardService(s.repo, slog.Default())}
-	bh.register(s.mux, func(h http.Handler) http.Handler { return apiRL(sessionAuth(h)) })
+	bh.register(s.mux, session)
+	newCalculatedFieldHandlers(s.repo).register(s.mux, session)
 
-	// Calculated fields — per-project expressions usable as filter and group-by keys.
-	newCalculatedFieldHandlers(s.repo).register(s.mux, func(h http.Handler) http.Handler { return apiRL(sessionAuth(h)) })
-
-	// Trace exclusions — persistent operation-level filters per project.
+	sh := &settingsHandlers{svc: service.NewSettingsService(s.repo), dbPath: s.dbPath, spoolDir: s.spoolDir, cache: s.cache}
+	sqh := &savedQueryHandlers{svc: service.NewSavedQueryService(s.repo)}
+	// Trace exclusions are persistent operation-level filters per project;
+	// export streams NDJSON.
 	teh := &traceExclusionHandlers{svc: service.NewTraceExclusionService(s.repo)}
-	s.mux.Handle("/api/v1/trace-exclusions", apiRL(sessionAuth(teh)))
-	s.mux.Handle("/api/v1/trace-exclusions/", apiRL(sessionAuth(teh)))
-
-	// Export endpoint — rate limited + session auth required, streams NDJSON.
 	eh := &exportHandlers{svc: service.NewExportService(s.repo)}
-	s.mux.Handle("/api/v1/export", apiRL(sessionAuth(eh)))
+	for _, r := range []struct {
+		h     http.Handler
+		paths []string
+	}{
+		{sh, []string{"/api/v1/settings", "/api/v1/stats/db-size", "/api/v1/stats/counts", "/api/v1/stats/runtime"}},
+		{sqh, []string{"/api/v1/saved-queries", "/api/v1/saved-queries/"}},
+		{teh, []string{"/api/v1/trace-exclusions", "/api/v1/trace-exclusions/"}},
+		{eh, []string{"/api/v1/export"}},
+	} {
+		for _, path := range r.paths {
+			s.mux.Handle(path, session(r.h))
+		}
+	}
 }
 
 // registerProjectRoutes mounts the project endpoints: read auth (session or
