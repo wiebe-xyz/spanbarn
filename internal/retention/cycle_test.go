@@ -1,8 +1,12 @@
 package retention
 
 import (
+	"fmt"
+	"reflect"
 	"testing"
 	"time"
+
+	"go.opentelemetry.io/otel/attribute"
 )
 
 func TestNewCycleCutoffs(t *testing.T) {
@@ -39,5 +43,58 @@ func TestCycleStatsReportsEveryCounter(t *testing.T) {
 	}
 	if len(args) != 46 {
 		t.Fatalf("log args = %d, want 46 (23 key/value pairs)", len(args))
+	}
+}
+
+// wantCounterNames is the set of names dashboards and alerts read from the
+// retention cycle span and log line. Adding a counter means adding it here.
+var wantCounterNames = []string{
+	"errors_sampled", "slow_samples_skipped", "spans_deleted", "boring_deleted",
+	"error_samples_deleted", "error_exemplars_pruned", "aggregates_deleted",
+	"metrics_deleted", "rollup_rows_deleted", "span_rollup_rows_deleted",
+	"rollup_backlog_remains", "logs_deleted", "shards_retired", "shards_deleted",
+	"shard_rows_trimmed", "prompts_deleted", "prompt_backlog_remains",
+	"e2e_users_deleted", "web_sessions_deleted", "span_ledger_deleted",
+	"project_traces_evicted", "project_logs_deleted", "backlog_remains",
+}
+
+func TestCycleCounterNamesAreStable(t *testing.T) {
+	var names []string
+	for _, k := range cycleCounters {
+		names = append(names, k.name)
+	}
+	if !reflect.DeepEqual(names, wantCounterNames) {
+		t.Fatalf("counter names = %v, want %v", names, wantCounterNames)
+	}
+}
+
+func TestCycleStatsAttributesAndLogArgsAgree(t *testing.T) {
+	st := cycleStats{
+		errorsSampled: 1, spansDeleted: 2, shardsRetired: 3, shardsDeleted: 4,
+		rollupBacklogRemains: true, backlogRemains: true,
+	}
+	attrs := st.attributes()
+	args := st.logArgs()
+	for i, name := range wantCounterNames {
+		if string(attrs[i].Key) != name {
+			t.Errorf("attribute %d = %q, want %q", i, attrs[i].Key, name)
+		}
+		if args[2*i] != name {
+			t.Errorf("log key %d = %v, want %q", i, args[2*i], name)
+		}
+		// The log value and the span attribute carry the same value and type.
+		var want any
+		switch attrs[i].Value.Type() {
+		case attribute.INT64:
+			want = attrs[i].Value.AsInt64()
+		case attribute.BOOL:
+			want = attrs[i].Value.AsBool()
+		}
+		if want != nil && fmt.Sprint(args[2*i+1]) != fmt.Sprint(want) {
+			t.Errorf("%s log value = %v (%T), want %v", name, args[2*i+1], args[2*i+1], want)
+		}
+	}
+	if got := args[2*12+1]; got != 3 {
+		t.Errorf("shards_retired log value = %v (%T), want int 3", got, got)
 	}
 }
