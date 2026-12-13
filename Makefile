@@ -78,9 +78,9 @@ test: spec-check
 		dir=$$(dirname "$$mod"); \
 		if find "$$dir" -name '*.go' -print -quit | grep -q .; then \
 			echo "[test] go $$dir"; \
-			(cd "$$dir" && go test ./...); \
+			(cd "$$dir" && go test -p 2 ./...); \
 			if [ -d "$$dir/internal/repository" ]; then \
-				(cd "$$dir" && SPANBARN_TEST_LAYOUT=split go test ./internal/repository/...); \
+				(cd "$$dir" && SPANBARN_TEST_LAYOUT=split go test -p 2 ./internal/repository/...); \
 			fi; \
 		fi; \
 	done; \
@@ -116,7 +116,7 @@ lint:
 		dir=$$(dirname "$$mod"); \
 		if find "$$dir" -name '*.go' -print -quit | grep -q .; then \
 			echo "[lint] go $$dir"; \
-			(cd "$$dir" && go vet ./...); \
+			(cd "$$dir" && go vet -p 2 ./...); \
 			python3 scripts/staticcheck-gate.py "$$dir"; \
 			if [ -f "$$dir/.golangci.yml" ]; then \
 				(cd "$$dir" && go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0 run --allow-parallel-runners ./...); \
@@ -167,7 +167,7 @@ quality-gate-test:
 	bash scripts/e2e-targets.test.sh; \
 	sh scripts/diff-coverage.test.sh; \
 	bash scripts/tests/secret-scan.test.sh; \
-	go test ./scripts/...
+	go test -p 2 ./scripts/...
 
 secret-scan:
 	@SECRET_SCAN_MODE=enforce SECRET_SCAN_MIN_COMMITS=350 bash scripts/secret-scan.sh history
@@ -181,7 +181,7 @@ build:
 		dir=$$(dirname "$$mod"); \
 		if find "$$dir" -name '*.go' -print -quit | grep -q .; then \
 			echo "[build] go $$dir"; \
-			(cd "$$dir" && go build ./...); \
+			(cd "$$dir" && go build -p 2 ./...); \
 		fi; \
 	done; \
 	if [ -f pnpm-workspace.yaml ]; then \

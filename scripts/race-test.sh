@@ -9,7 +9,7 @@
 #        RACE_OTHERS_P packages the unsplit remainder builds and runs at once
 #                      (default 2)
 #        RACE_SLOWEST  slowest tests listed per shard (default 10)
-#        RACE_JOBS     go test processes running at once (default 4)
+#        RACE_JOBS     go test processes running at once (default 2)
 #        RACE_TIMEOUT  go test -timeout of each process (default 20m)
 #
 # A package runs its tests one after another, so under -race a big one is a
@@ -27,6 +27,12 @@
 # process is not starved by its own siblings, and RACE_TIMEOUT keeps the
 # process limit inside the 30 minute job budget.
 #
+# On 2026-12-13 four CI reds across the repos on this host were timeouts with no failing test:
+# each job ran its tests at one worker per core while six to eight jobs shared
+# ten cores. A job now holds two workers: RACE_JOBS 2 processes, and every other
+# go test, vet and build in CI runs with -p 2. The run takes about twice as long
+# on a quiet host and finishes on a loaded one.
+#
 # The shards run with -v so each one can list its slowest tests. A passing
 # shard prints only its result line and that list; a failing one prints its
 # whole log.
@@ -36,7 +42,7 @@ set -euo pipefail
 SHARDED="${RACE_SHARDED:-./internal/repository:4 ./internal/api:4 ./internal/metricrollup:2 ./internal/repository/engine:2}"
 OTHERS_P="${RACE_OTHERS_P:-2}"
 SLOWEST="${RACE_SLOWEST:-10}"
-JOBS="${RACE_JOBS:-4}"
+JOBS="${RACE_JOBS:-2}"
 TIMEOUT="${RACE_TIMEOUT:-20m}"
 OUT="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/race-test.XXXXXX")"
 
