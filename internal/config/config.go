@@ -3,7 +3,6 @@ package config
 import (
 	"net/url"
 	"os"
-	"strconv"
 	"strings"
 )
 
@@ -446,24 +445,6 @@ func getenv(key, fallback string) string {
 	return fallback
 }
 
-func getenvInt(key string, fallback int) int {
-	if raw := os.Getenv(key); raw != "" {
-		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
-			return parsed
-		}
-	}
-	return fallback
-}
-
-func getenvInt64(key string, fallback int64) int64 {
-	if raw := os.Getenv(key); raw != "" {
-		if parsed, err := strconv.ParseInt(raw, 10, 64); err == nil && parsed > 0 {
-			return parsed
-		}
-	}
-	return fallback
-}
-
 func getenvBool(key string, fallback bool) bool {
 	if raw := os.Getenv(key); raw != "" {
 		switch strings.ToLower(strings.TrimSpace(raw)) {
@@ -471,17 +452,6 @@ func getenvBool(key string, fallback bool) bool {
 			return true
 		case "0", "false", "no", "off":
 			return false
-		}
-	}
-	return fallback
-}
-
-// getenvIntAllowZero is getenvInt for settings where 0 is a meaningful value
-// (usually "off"). Negative and unparsable values fall back.
-func getenvIntAllowZero(key string, fallback int) int {
-	if raw := os.Getenv(key); raw != "" {
-		if parsed, err := strconv.Atoi(raw); err == nil && parsed >= 0 {
-			return parsed
 		}
 	}
 	return fallback
