@@ -14,17 +14,17 @@ import (
 // defaults imply a hard ceiling on sustained span rate, and a deployment that
 // exceeds it starts shedding telemetry with no way to react short of a release.
 func newTraceBuffer(cfg config.Config, lookup tracebuffer.SampleRatioLookup, logger *slog.Logger) *tracebuffer.TraceBuffer {
-	ttl := time.Duration(cfg.TraceBufferTTLSeconds) * time.Second
-	if cfg.TraceBufferMaxSpans <= 0 {
+	ttl := time.Duration(cfg.TraceBuffer.TTLSeconds) * time.Second
+	if cfg.TraceBuffer.MaxSpans <= 0 {
 		logger.Warn("trace buffer span cap is disabled: buffered spans are live data the GC cannot reclaim, so ingest bursts can OOM this pod",
 			"setting", "SPANBARN_TRACE_BUFFER_MAX_SPANS")
 	}
 	rules := tracebuffer.RescueRules{
 		SlowThresholdUs:  int64(cfg.SlowThresholdMS) * 1000,
-		MinTracesPerHour: cfg.TraceBufferMinPerHour,
+		MinTracesPerHour: cfg.TraceBuffer.MinPerHour,
 	}
-	tb := tracebuffer.NewTraceBufferWithRules(ttl, cfg.TraceBufferMaxSpans, rules, lookup, logger)
-	tb.SetRootGrace(time.Duration(cfg.TraceBufferRootGraceSeconds) * time.Second)
+	tb := tracebuffer.NewTraceBufferWithRules(ttl, cfg.TraceBuffer.MaxSpans, rules, lookup, logger)
+	tb.SetRootGrace(time.Duration(cfg.TraceBuffer.RootGraceSeconds) * time.Second)
 	return tb
 }
 

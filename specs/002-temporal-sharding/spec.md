@@ -86,7 +86,7 @@ One SQLite file made every heavy write contend with every read, and expiring a d
 
 | Claim | Source | Tree |
 |---|---|---|
-| The writer shards only with `SPANBARN_SHARDS` on, and it stays off in every environment until reads and expiry cover the shards. | [design.md](./design.md), "Migration path" | `deploy/k8s/base/configmap.yaml` sets `SPANBARN_SHARDS: "1"`. #245 and #246 are closed. The Go default is `false` (`internal/config/config.go`). |
+| The writer shards only with `SPANBARN_SHARDS` on, and it stays off in every environment until reads and expiry cover the shards. | [design.md](./design.md), "Migration path" | `deploy/k8s/base/configmap.yaml` sets `SPANBARN_SHARDS: "1"`. #245 and #246 are closed. The Go default is `false` (`internal/config/load.go`). |
 | Step 1 (the split) and step 2 (shards) are future work. | [design.md](./design.md), "Decision" | Both are in the tree: `internal/repository/engine/cutover.go`, `shards.go` and `shard_read.go`, and `internal/repository/main_retire.go`. |
 | The first prod cut-over attempt (v0.3.338) renamed before dropping. | [design.md](./design.md) | The tree commits with the drop and renames afterwards (`cutover.go`, `TestCutOverFinishesAfterDrop`). The version in the incident is from the design text and not checked here. |
 

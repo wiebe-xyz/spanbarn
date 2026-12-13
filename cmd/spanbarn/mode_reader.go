@@ -27,17 +27,17 @@ import (
 // publishes batches to the Redis write queue. Multiple reader pods can run in
 // parallel; the single writer pod drains the queue.
 func runReaderMode(cfg config.Config, logger *slog.Logger) error {
-	if cfg.RedisQueueURL == "" {
+	if cfg.Queue.URL == "" {
 		return fmt.Errorf("SPANBARN_REDIS_QUEUE_URL is required in reader mode")
 	}
 
-	logger.Info("starting in reader mode", "redis_queue", cfg.RedisQueueURL)
+	logger.Info("starting in reader mode", "redis_queue", cfg.Queue.URL)
 
 	readerCtx, readerStop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer readerStop()
 
-	logger.Info("connecting to write queue (retrying until ready)", "url", cfg.RedisQueueURL)
-	writeQueue, err := queue.NewRedisQueueWithRetry(readerCtx, cfg.RedisQueueURL)
+	logger.Info("connecting to write queue (retrying until ready)", "url", cfg.Queue.URL)
+	writeQueue, err := queue.NewRedisQueueWithRetry(readerCtx, cfg.Queue.URL)
 	if err != nil {
 		return fmt.Errorf("connect to write queue: %w", err)
 	}
@@ -105,7 +105,7 @@ func runReaderMode(cfg config.Config, logger *slog.Logger) error {
 
 	opts := []api.ServerOption{api.WithAuthorizer(authorizer), api.WithTraceBuffer(traceBuffer), api.WithMetricsHandler(readerMetricsHandler), api.WithLogsHandler(readerLogsHandler)}
 	if roRepo != nil {
-		opts = append(opts, api.WithLogin(userAuth, cfg.LoginRatePerMinute, cfg.IngestRatePerMinute, cfg.APIRatePerMinute), api.WithRepository(roRepo), api.WithPaths(cfg.DBPath, cfg.SpoolDir), api.WithCache(queryCache),
+		opts = append(opts, api.WithLogin(userAuth, cfg.RateLimit.LoginPerMinute, cfg.RateLimit.IngestPerMinute, cfg.RateLimit.APIPerMinute), api.WithRepository(roRepo), api.WithPaths(cfg.DBPath, cfg.SpoolDir), api.WithCache(queryCache),
 			api.WithAdmission(newAdmission(roRepo, cfg, logger)))
 	}
 	apiServer := api.NewServerWithQuery(serverCfg, ingestHandler, querySvc, sessions, logger, opts...)

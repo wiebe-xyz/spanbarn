@@ -31,9 +31,9 @@ func serverConfigFrom(cfg config.Config) api.ServerConfig {
 		Commit:             Commit,
 		BuildTime:          BuildTime,
 		Environment:        cfg.Environment,
-		LoginRate:          cfg.LoginRatePerMinute,
-		IngestRate:         cfg.IngestRatePerMinute,
-		APIRate:            cfg.APIRatePerMinute,
+		LoginRate:          cfg.RateLimit.LoginPerMinute,
+		IngestRate:         cfg.RateLimit.IngestPerMinute,
+		APIRate:            cfg.RateLimit.APIPerMinute,
 		PublicURL:          cfg.PublicURL,
 		FunnelBarnEndpoint: cfg.FunnelBarn.Endpoint,
 		FunnelBarnAPIKey:   cfg.FunnelBarn.APIKey,
@@ -133,8 +133,10 @@ func newAdmission(repo *repository.Repository, cfg config.Config, logger *slog.L
 }
 
 // retentionConfigFrom maps the app config's retention windows onto the retention
-// worker's config. Shared by the standalone and writer bootstraps so the mapping
-// lives in one place.
+// worker's config. wireRetention is its only caller since both modes share that
+// step; it stays a function of its own because the mapping reads three groups
+// (Retention, SpanRollup.Enabled and the flat SlowThresholdMS and DBPath) and
+// the tests in rollup_config_test.go call it directly to pin every window.
 func retentionConfigFrom(cfg config.Config) retention.Config {
 	return retention.Config{
 		InterestingRetentionHours: cfg.Retention.InterestingHours,
@@ -159,7 +161,7 @@ func retentionConfigFrom(cfg config.Config) retention.Config {
 		SpanRollup5mHours:         cfg.Retention.SpanRollup5mHours,
 		SpanRollupHourlyDays:      cfg.Retention.SpanRollupHourlyDays,
 		MetricCompactionOff:       !cfg.Retention.CompactEnabled,
-		SpanCompactionOff:         !cfg.SpanRollups,
+		SpanCompactionOff:         !cfg.SpanRollup.Enabled,
 		SpanRollupDailyDays:       cfg.Retention.SpanRollupDailyDays,
 		SlowThresholdUS:           int64(cfg.SlowThresholdMS) * 1000,
 		DBPath:                    cfg.DBPath,
@@ -207,21 +209,21 @@ func newRollupCompactor(repo metricrollup.Repository, cfg config.Config, logger 
 // newSpanRollups builds the span_rollups writer for the writer and standalone
 // bootstraps, or returns nil when SPANBARN_SPAN_ROLLUPS is off.
 func newSpanRollups(w aggregation.SpanRollupWriter, cfg config.Config, logger *slog.Logger) *aggregation.SpanRollups {
-	if !cfg.SpanRollups {
+	if !cfg.SpanRollup.Enabled {
 		logger.Info("span rollups are off (SPANBARN_SPAN_ROLLUPS=0)")
 		return nil
 	}
 	return aggregation.NewSpanRollups(w, aggregation.SpanRollupConfig{
-		MaxNames:       cfg.SpanRollupMaxNames,
-		MaxServices:    cfg.SpanRollupMaxServices,
-		MaxEdgeTargets: cfg.SpanEdgeMaxTargets,
-		HTTPStatus:     cfg.SpanRollupHTTPStatus,
+		MaxNames:       cfg.SpanRollup.MaxNames,
+		MaxServices:    cfg.SpanRollup.MaxServices,
+		MaxEdgeTargets: cfg.SpanRollup.EdgeMaxTargets,
+		HTTPStatus:     cfg.SpanRollup.HTTPStatus,
 	}, logger)
 }
 
 // applySpanRollupReads lets q read span_rollups as the config says.
 func applySpanRollupReads(q *service.QueryService, cfg config.Config) {
-	q.SetSpanRollupReads(service.SpanRollupReads{Enabled: cfg.SpanRollupReads, HTTPStatus: cfg.SpanRollupHTTPStatus})
+	q.SetSpanRollupReads(service.SpanRollupReads{Enabled: cfg.SpanRollup.Reads, HTTPStatus: cfg.SpanRollup.HTTPStatus})
 }
 
 // newSpanRollupCompactor builds the compactor that turns 5-minute span rollups
@@ -230,7 +232,7 @@ func applySpanRollupReads(q *service.QueryService, cfg config.Config) {
 func newSpanRollupCompactor(repo spanrollup.Repository, cfg config.Config, logger *slog.Logger) *spanrollup.Compactor {
 	return spanrollup.New(repo, spanrollup.Config{
 		BucketsPerPass: cfg.Retention.CompactBucketsPerPass,
-		Disabled:       !cfg.SpanRollups,
+		Disabled:       !cfg.SpanRollup.Enabled,
 	}, logger)
 }
 

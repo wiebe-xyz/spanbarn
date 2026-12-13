@@ -84,14 +84,14 @@ func TestRollupCompactionDisabledByEnv(t *testing.T) {
 
 func TestTraceBufferLimitsDefault(t *testing.T) {
 	cfg := Load()
-	if cfg.TraceBufferMaxSpans != 50000 {
-		t.Errorf("TraceBufferMaxSpans = %d, want 50000", cfg.TraceBufferMaxSpans)
+	if cfg.TraceBuffer.MaxSpans != 50000 {
+		t.Errorf("TraceBufferMaxSpans = %d, want 50000", cfg.TraceBuffer.MaxSpans)
 	}
-	if cfg.TraceBufferTTLSeconds != 600 {
-		t.Errorf("TraceBufferTTLSeconds = %d, want 600", cfg.TraceBufferTTLSeconds)
+	if cfg.TraceBuffer.TTLSeconds != 600 {
+		t.Errorf("TraceBufferTTLSeconds = %d, want 600", cfg.TraceBuffer.TTLSeconds)
 	}
-	if cfg.TraceBufferRootGraceSeconds != 30 {
-		t.Errorf("TraceBufferRootGraceSeconds = %d, want 30", cfg.TraceBufferRootGraceSeconds)
+	if cfg.TraceBuffer.RootGraceSeconds != 30 {
+		t.Errorf("TraceBufferRootGraceSeconds = %d, want 30", cfg.TraceBuffer.RootGraceSeconds)
 	}
 }
 
@@ -103,11 +103,11 @@ func TestTraceBufferLimitsEnvOverride(t *testing.T) {
 	t.Setenv("SPANBARN_TRACE_BUFFER_MAX_SPANS", "250000")
 	t.Setenv("SPANBARN_TRACE_BUFFER_TTL_SECONDS", "120")
 	cfg := Load()
-	if cfg.TraceBufferMaxSpans != 250000 {
-		t.Errorf("TraceBufferMaxSpans = %d, want 250000", cfg.TraceBufferMaxSpans)
+	if cfg.TraceBuffer.MaxSpans != 250000 {
+		t.Errorf("TraceBufferMaxSpans = %d, want 250000", cfg.TraceBuffer.MaxSpans)
 	}
-	if cfg.TraceBufferTTLSeconds != 120 {
-		t.Errorf("TraceBufferTTLSeconds = %d, want 120", cfg.TraceBufferTTLSeconds)
+	if cfg.TraceBuffer.TTLSeconds != 120 {
+		t.Errorf("TraceBufferTTLSeconds = %d, want 120", cfg.TraceBuffer.TTLSeconds)
 	}
 }
 
@@ -159,12 +159,12 @@ func TestOIDCAllowedOrganizations(t *testing.T) {
 // 0 turns mmap off. Read as "unset", it would silently keep a window of
 // gigabytes, which filled the production writer to its memory limit (#641).
 func TestMmapSizesAcceptZero(t *testing.T) {
-	if c := Load(); c.SQLiteMmapMB != 2048 || c.SQLiteROMmapMB != 1024 {
-		t.Fatalf("defaults = %d, %d, want 2048, 1024", c.SQLiteMmapMB, c.SQLiteROMmapMB)
+	if c := Load(); c.SQLite.MmapMB != 2048 || c.SQLite.ROMmapMB != 1024 {
+		t.Fatalf("defaults = %d, %d, want 2048, 1024", c.SQLite.MmapMB, c.SQLite.ROMmapMB)
 	}
 	t.Setenv("SPANBARN_SQLITE_MMAP_MB", "0")
 	t.Setenv("SPANBARN_SQLITE_RO_MMAP_MB", "0")
-	if c := Load(); c.SQLiteMmapMB != 0 || c.SQLiteROMmapMB != 0 {
-		t.Fatalf("mmap sizes = %d, %d, want 0, 0", c.SQLiteMmapMB, c.SQLiteROMmapMB)
+	if c := Load(); c.SQLite.MmapMB != 0 || c.SQLite.ROMmapMB != 0 {
+		t.Fatalf("mmap sizes = %d, %d, want 0, 0", c.SQLite.MmapMB, c.SQLite.ROMmapMB)
 	}
 }

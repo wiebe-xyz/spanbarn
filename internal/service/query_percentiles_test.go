@@ -58,3 +58,17 @@ func TestComputePercentilesIgnoresOrderAndKeepsTheInput(t *testing.T) {
 		t.Errorf("order changed the result: %d/%d/%d vs %d/%d/%d", a50, a95, a99, b50, b95, b99)
 	}
 }
+
+// The definition itself, pinned: nearest rank on the durations 1..100 is the
+// value of that rank. The old raw-duration path read rank floor(n*p/100) and
+// returned 51, 96 and 100 here.
+func TestComputePercentilesPinsNearestRank(t *testing.T) {
+	durations := make([]int64, 100)
+	for i := range durations {
+		durations[i] = int64(i + 1)
+	}
+	p50, p95, p99 := computePercentiles(durations)
+	if p50 != 50 || p95 != 95 || p99 != 99 {
+		t.Errorf("p50/p95/p99 of 1..100 = %d/%d/%d, want 50/95/99", p50, p95, p99)
+	}
+}

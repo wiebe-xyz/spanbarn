@@ -16,8 +16,8 @@ import (
 // SPANBARN_QUEUE_STALL_TIMEOUTS_PER_HOUR.
 func queueStallThresholds(cfg config.Config) queue.StallThresholds {
 	return queue.StallThresholds{
-		MaxRoundTrip:    time.Duration(cfg.QueueStallMS) * time.Millisecond,
-		TimeoutsPerHour: int64(cfg.QueueStallTimeoutsPerHour),
+		MaxRoundTrip:    time.Duration(cfg.Queue.StallMS) * time.Millisecond,
+		TimeoutsPerHour: int64(cfg.Queue.StallTimeoutsPerHour),
 	}
 }
 

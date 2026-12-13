@@ -156,8 +156,8 @@ func runLogsConsumer(ctx context.Context, q batchSource[model.LogRecord], repo l
 // staging can't grow unbounded.
 func newStagingFlusher(cfg config.Config, queryRepo, repo *repository.Repository, acc *aggregation.Accumulator, policy worker.BoringPolicyReader, floor, hourFloor *sampling.MinuteFloor, logger *slog.Logger) *worker.StagingFlusher {
 	flusher := worker.NewStagingFlusher(queryRepo, repo, worker.StagingFlusherConfig{
-		Window:          time.Duration(cfg.TraceBufferWindowSeconds) * time.Second,
-		MaxAge:          time.Duration(cfg.StagingMaxAgeSeconds) * time.Second,
+		Window:          time.Duration(cfg.TraceBuffer.WindowSeconds) * time.Second,
+		MaxAge:          time.Duration(cfg.TraceBuffer.StagingMaxAgeSeconds) * time.Second,
 		SlowThresholdUs: int64(cfg.SlowThresholdMS) * 1000,
 		BoringRetention: time.Duration(cfg.Retention.BoringMinutes) * time.Minute,
 	}, logger)
@@ -166,7 +166,7 @@ func newStagingFlusher(cfg config.Config, queryRepo, repo *repository.Repository
 	flusher.SetMinuteFloor(floor)
 	flusher.SetHourFloor(hourFloor)
 	logger.Info("span staging enabled: worker stages spans, flusher classifies per trace",
-		"window_s", cfg.TraceBufferWindowSeconds, "max_age_s", cfg.StagingMaxAgeSeconds)
+		"window_s", cfg.TraceBuffer.WindowSeconds, "max_age_s", cfg.TraceBuffer.StagingMaxAgeSeconds)
 	return flusher
 }
 

@@ -98,7 +98,7 @@ func TestRetentionConfigCarriesCompactionSwitches(t *testing.T) {
 	for _, tc := range []struct{ metricOn, spanOn bool }{{true, true}, {false, true}, {true, false}} {
 		var cfg config.Config
 		cfg.Retention.CompactEnabled = tc.metricOn
-		cfg.SpanRollups = tc.spanOn
+		cfg.SpanRollup.Enabled = tc.spanOn
 		got := retentionConfigFrom(cfg)
 		if got.MetricCompactionOff != !tc.metricOn || got.SpanCompactionOff != !tc.spanOn {
 			t.Errorf("metric on %v, span on %v: MetricCompactionOff %v, SpanCompactionOff %v",
