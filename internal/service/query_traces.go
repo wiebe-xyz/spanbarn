@@ -116,15 +116,16 @@ func (s *QueryService) listTraceGroupsUncached(ctx context.Context, filter Trace
 		if effective > 0 {
 			errorRate = float64(g.ErrorCount) / float64(effective)
 		}
+		p50, p95, p99 := histPercentiles(g.Hist)
 		out = append(out, TraceGroupSummary{
 			Operation:  g.Operation,
 			Service:    g.Service,
 			Count:      effective,
 			ErrorCount: g.ErrorCount,
 			ErrorRate:  errorRate,
-			P50Us:      g.Hist.Percentile(50),
-			P95Us:      g.Hist.Percentile(95),
-			P99Us:      g.Hist.Percentile(99),
+			P50Us:      p50,
+			P95Us:      p95,
+			P99Us:      p99,
 			Source:     source,
 		})
 	}

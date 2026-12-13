@@ -122,3 +122,59 @@ func parseInterval(s string) time.Duration {
 		return time.Minute // default 1m
 	}
 }
+
+// queryScope is what every dashboard query names in its URL: the project, the
+// time range and the service filter. A zero ProjectID reads every project, an
+// empty Service every service, and a zero From or To leaves that end open.
+type queryScope struct {
+	ProjectID int64
+	From, To  time.Time
+	Service   string
+}
+
+// parseQueryScope reads ?project_id, ?from, ?to and ?service. It fails on a
+// from or to that is neither RFC 3339 nor Unix seconds; an unreadable
+// project_id reads as 0, as it did at every handler before.
+func parseQueryScope(r *http.Request) (queryScope, error) {
+	from, to, err := parseTimeRange(r)
+	if err != nil {
+		return queryScope{}, err
+	}
+	return queryScope{
+		ProjectID: parseInt64Param(r, "project_id", 0),
+		From:      from,
+		To:        to,
+		Service:   r.URL.Query().Get("service"),
+	}, nil
+}
+
+// parseGetScope runs the preamble shared by the GET query handlers: it enforces
+// the GET method and parses the scope, writing the appropriate error response
+// and returning ok=false on failure.
+func parseGetScope(w http.ResponseWriter, r *http.Request) (queryScope, bool) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed", "")
+		return queryScope{}, false
+	}
+	scope, err := parseQueryScope(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid time range", err.Error())
+		return queryScope{}, false
+	}
+	return scope, true
+}
+
+// parseGetTimeRange is parseGetScope for the handlers that read only the time
+// range and take the rest of their scope from their own parameters.
+func parseGetTimeRange(w http.ResponseWriter, r *http.Request) (from, to time.Time, ok bool) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed", "")
+		return
+	}
+	f, t, err := parseTimeRange(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid time range", err.Error())
+		return
+	}
+	return f, t, true
+}
