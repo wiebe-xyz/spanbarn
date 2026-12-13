@@ -104,8 +104,7 @@ func (r *Repository) GetStagingSpansByTraceIDs(ctx context.Context, traceIDs []s
 	for i, id := range traceIDs {
 		args[i] = id
 	}
-	q := `SELECT id, project_id, trace_id, span_id, COALESCE(parent_span_id,''), name, service, resource, kind, status, start_time_us, duration_us, attributes, events, ingested_at, COALESCE(sample_weight, 0)
-		FROM spans_staging WHERE trace_id IN (` + placeholders + `)`
+	q := "SELECT " + spanColumns + " FROM spans_staging WHERE trace_id IN (" + placeholders + ")"
 	ctx, cancel := context.WithTimeout(ctx, r.queryTimeout)
 	defer cancel()
 	rows, err := r.db.QueryContext(ctx, q, args...)
@@ -115,12 +114,8 @@ func (r *Repository) GetStagingSpansByTraceIDs(ctx context.Context, traceIDs []s
 	defer rows.Close()
 	var out []Span
 	for rows.Next() {
-		var s Span
-		if err := rows.Scan(
-			&s.ID, &s.ProjectID, &s.TraceID, &s.SpanID, &s.ParentSpanID,
-			&s.Name, &s.Service, &s.Resource, &s.Kind, &s.Status,
-			&s.StartTimeUs, &s.DurationUs, &s.Attributes, &s.Events, &s.IngestedAt, &s.SampleWeight,
-		); err != nil {
+		s, err := scanSpan(rows)
+		if err != nil {
 			return nil, err
 		}
 		out = append(out, s)
