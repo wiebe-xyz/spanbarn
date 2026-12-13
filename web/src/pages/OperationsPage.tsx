@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo, useRef, type ReactElement } from 'react'
+import { useState, useMemo, type ReactElement } from 'react'
 import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom'
 import { ChevronRight, Search } from 'lucide-react'
 import {
@@ -18,6 +18,14 @@ import { AutoRefresh } from '../components/AutoRefresh'
 import { formatDuration, formatErrorRate, errorRateColor, formatCount } from '../utils/format'
 import { useTimeRange } from '../contexts/useTimeRange'
 import { ServiceVersions } from '../components/ServiceVersions'
+import { useRangeQuery } from '../utils/useRangeQuery'
+import { useSortableRows } from '../utils/useSortableRows'
+
+type EnrichedOperation = OperationSummary & { score: number }
+
+// The sort keys this page's headers offer; the operation name is the only
+// column that starts ascending.
+const SORT_ASC_FIRST: (keyof EnrichedOperation)[] = ['operation']
 
 export function OperationsPage(): ReactElement {
   const { service } = useParams<{ service: string }>()
@@ -25,9 +33,6 @@ export function OperationsPage(): ReactElement {
   const [searchParams, setSearchParams] = useSearchParams()
   const { range, setRange } = useTimeRange()
   const [refreshInterval, setRefreshInterval] = useState(0)
-  const [operations, setOperations] = useState<OperationSummary[]>([])
-  const [_timeseries, setTimeseries] = useState<TimeseriesBucket[]>([])
-  const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
   // Initialize from the `kind` URL param so navigation from the Services page
   // carries its "Entry points / All spans" toggle. 'all' maps to '' (all kinds);
@@ -37,82 +42,38 @@ export function OperationsPage(): ReactElement {
   const [kindFilter, setKindFilter] = useState(
     initialKind === null ? 'server' : initialKind === 'all' ? '' : initialKind,
   )
-  const [sortKey, setSortKey] = useState<string>('score')
-  const [sortAsc, setSortAsc] = useState(false)
-  const fetchIdRef = useRef(0)
 
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional: reset loading when query params change
-    setLoading(true)
-  }, [service, range, kindFilter])
-
-  const fetchData = useCallback(async () => {
-    if (!service) return
-    const id = ++fetchIdRef.current
+  const { data, loading, refresh } = useRangeQuery(`${service}|${range}|${kindFilter}`, async () => {
+    if (!service) return { operations: [] as OperationSummary[], timeseries: [] as TimeseriesBucket[] }
     const { from, to } = getTimeRange(range)
-    try {
-      const [ops, ts] = await Promise.all([
-        // kind filter is handled server-side so the backend only returns what we need
-        api.getOperations(service, from, to, kindFilter),
-        api.getTimeseries(service, '*', from, to),
-      ])
-      if (id === fetchIdRef.current) {
-        setOperations(ops ?? [])
-        setTimeseries(ts ?? [])
-      }
-    } catch {
-      // handled by client
-    } finally {
-      if (id === fetchIdRef.current) {
-        setLoading(false)
-      }
-    }
-  }, [service, range, kindFilter])
-
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- data fetching is a valid effect pattern
-    void fetchData()
-  }, [fetchData])
-
-  const handleSort = (key: string) => {
-    if (sortKey === key) {
-      setSortAsc(!sortAsc)
-    } else {
-      setSortKey(key)
-      setSortAsc(key === 'operation')
-    }
-  }
+    const [ops, ts] = await Promise.all([
+      // kind filter is handled server-side so the backend only returns what we need
+      api.getOperations(service, from, to, kindFilter),
+      api.getTimeseries(service, '*', from, to),
+    ])
+    return { operations: ops ?? [], timeseries: ts ?? [] }
+  })
+  const operations = useMemo(() => data?.operations ?? [], [data])
+  const timeseries = useMemo(() => data?.timeseries ?? [], [data])
 
   // Interestingness score: operations with errors or high tail-to-median ratio
   // surface first. errorRate * 100 weights errors heavily; p99/p50 ratio catches
   // operations that are usually fast but occasionally spike.
-  const enrichedOps = useMemo(() =>
+  const enrichedOps = useMemo<EnrichedOperation[]>(() =>
     operations.map((op) => ({
       ...op,
       score: op.errorRate * 100 + op.p99Us / Math.max(op.p50Us, 1),
     })), [operations])
 
-  const filteredOps = useMemo(() => {
-    let list = enrichedOps
-    if (search) {
-      const q = search.toLowerCase()
-      list = list.filter((o) => o.operation.toLowerCase().includes(q) || (o.resource && o.resource.toLowerCase().includes(q)))
-    }
-    const dir = sortAsc ? 1 : -1
-    return [...list].sort((a, b) => {
-      const av = (a as Record<string, unknown>)[sortKey]
-      const bv = (b as Record<string, unknown>)[sortKey]
-      if (typeof av === 'string' && typeof bv === 'string') return av.localeCompare(bv) * dir
-      return ((av as number) - (bv as number)) * dir
-    })
-  }, [enrichedOps, search, sortKey, sortAsc])
+  const searchedOps = useMemo(() => {
+    if (!search) return enrichedOps
+    const q = search.toLowerCase()
+    return enrichedOps.filter((o) => o.operation.toLowerCase().includes(q) || (o.resource && o.resource.toLowerCase().includes(q)))
+  }, [enrichedOps, search])
 
-  const sortIcon = (key: string) => {
-    if (sortKey !== key) return ''
-    return sortAsc ? ' ▲' : ' ▼'
-  }
+  const { sorted: filteredOps, handleSort, sortIcon } = useSortableRows(searchedOps, 'score', false, SORT_ASC_FIRST)
 
-  const chartData = _timeseries.map((b) => ({
+  const chartData = timeseries.map((b) => ({
     time: new Date(b.bucket).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     p50: b.p50Us / 1000,
     p95: b.p95Us / 1000,
@@ -183,7 +144,7 @@ export function OperationsPage(): ReactElement {
             <option value="client">Outbound (client)</option>
             <option value="producer">Producer</option>
           </select>
-          <AutoRefresh value={refreshInterval} onChange={setRefreshInterval} onRefresh={fetchData} />
+          <AutoRefresh value={refreshInterval} onChange={setRefreshInterval} onRefresh={refresh} />
           <TimeRangeSelector value={range} onChange={setRange} />
         </div>
       </div>

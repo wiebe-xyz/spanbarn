@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo, useRef, type ReactElement } from 'react'
+import { useState, useMemo, type ReactElement } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
 import type { DependencySummary } from '../api/types'
@@ -11,79 +11,31 @@ import { DependencyDetailPanel } from './DependencyDetailPage'
 import { useTimeRange } from '../contexts/useTimeRange'
 import { CoverageNote } from '../components/CoverageNote'
 import { SourceLabel } from '../components/SourceLabel'
+import { useRangeQuery } from '../utils/useRangeQuery'
+import { useSortableRows } from '../utils/useSortableRows'
 
 type SortField = 'target' | 'targetType' | 'callCount' | 'errorCount' | 'errorRate' | 'p50Us' | 'p95Us' | 'p99Us'
-type SortDir = 'asc' | 'desc'
+
+// The two name columns start ascending, the numeric ones descending.
+const SORT_ASC_FIRST: SortField[] = ['target', 'targetType']
 
 export function DependenciesPage(): ReactElement {
   const { range, setRange } = useTimeRange()
   const [searchParams, setSearchParams] = useSearchParams()
   const [refreshInterval, setRefreshInterval] = useState(0)
   const [serviceFilter, setServiceFilter] = useState('')
-  const [dependencies, setDependencies] = useState<DependencySummary[]>([])
-  const [coveredFrom, setCoveredFrom] = useState<string | undefined>()
-  const [rangeEnd, setRangeEnd] = useState<Date | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [sortField, setSortField] = useState<SortField>('callCount')
-  const [sortDir, setSortDir] = useState<SortDir>('desc')
-  const fetchIdRef = useRef(0)
 
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional: reset loading when query params change
-    setLoading(true)
-  }, [range, serviceFilter])
-
-  const fetchData = useCallback(async () => {
-    const id = ++fetchIdRef.current
+  const { data, loading, refresh } = useRangeQuery(`${range}|${serviceFilter}`, async () => {
     const { from, to } = getTimeRange(range)
-    try {
-      const data = await api.getDependencies(from, to, serviceFilter || undefined)
-      if (id === fetchIdRef.current) {
-        setDependencies(data.items)
-        setCoveredFrom(data.coveredFrom)
-        setRangeEnd(new Date(to))
-      }
-    } catch {
-      // handled by client (401 redirect, etc.)
-    } finally {
-      if (id === fetchIdRef.current) {
-        setLoading(false)
-      }
-    }
-  }, [range, serviceFilter])
+    const result = await api.getDependencies(from, to, serviceFilter || undefined)
+    return { items: result.items, coveredFrom: result.coveredFrom, rangeEnd: new Date(to) }
+  })
+  const dependencies = useMemo(() => data?.items ?? [], [data])
+  const coveredFrom = data?.coveredFrom
+  const rangeEnd = data?.rangeEnd ?? null
 
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- data fetching is a valid effect pattern
-    void fetchData()
-  }, [fetchData])
-
-  const handleSort = (field: SortField) => {
-    if (sortField === field) {
-      setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))
-    } else {
-      setSortField(field)
-      setSortDir(field === 'target' || field === 'targetType' ? 'asc' : 'desc')
-    }
-  }
-
-  const sorted = useMemo(() => {
-    const copy = [...dependencies]
-    copy.sort((a, b) => {
-      const aVal = a[sortField]
-      const bVal = b[sortField]
-      if (typeof aVal === 'string' && typeof bVal === 'string') {
-        return sortDir === 'asc' ? aVal.localeCompare(bVal) : bVal.localeCompare(aVal)
-      }
-      const diff = (aVal as number) - (bVal as number)
-      return sortDir === 'asc' ? diff : -diff
-    })
-    return copy
-  }, [dependencies, sortField, sortDir])
-
-  const sortIndicator = (field: SortField) => {
-    if (sortField !== field) return ''
-    return sortDir === 'asc' ? ' ▲' : ' ▼'
-  }
+  const { sorted, handleSort, sortIcon: sortIndicator } =
+    useSortableRows(dependencies, 'callCount', false, SORT_ASC_FIRST)
 
   const selectedTarget = searchParams.get('target')
   const selectedType = searchParams.get('type')
@@ -122,7 +74,7 @@ export function DependenciesPage(): ReactElement {
         <h2 style={{ fontSize: '1.25rem', fontWeight: 700 }}>Dependencies</h2>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
           <ServiceSelect value={serviceFilter} onChange={setServiceFilter} range={range} />
-          <AutoRefresh value={refreshInterval} onChange={setRefreshInterval} onRefresh={fetchData} />
+          <AutoRefresh value={refreshInterval} onChange={setRefreshInterval} onRefresh={refresh} />
           <TimeRangeSelector value={range} onChange={setRange} />
         </div>
       </div>
