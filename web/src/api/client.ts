@@ -47,6 +47,7 @@ import type {
   LogsHistogramResponse,
   PinnedTracesResponse,
   LogsParams,
+  TimeRange,
 } from './types'
 import type { FilterExpr } from '../filters/model'
 import { withEnvironment } from '../environment'
@@ -194,8 +195,6 @@ type QsValue = string | number | undefined
 
 /** Query-string values: a scalar is left out when undefined or empty; an array repeats its key once per value. */
 type QsParams = Record<string, QsValue | readonly string[]>
-
-type TimeRange = { from: string; to: string }
 
 type PromptDetailParams = TimeRange & {
   name: string
