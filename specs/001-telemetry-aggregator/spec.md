@@ -261,6 +261,7 @@ Each requirement names the issue that asked for it and the test that proves it. 
 ## Proof contract
 
 - [ ] `go test ./...` passes, including the tests named in the FR lines above.
+- [ ] The 44 web API types that share a name with a Go struct declare the JSON fields that struct sends: `TestAPITypeContract` (`internal/api/contract_test.go`) keeps `web/src/api/contract/apiTypeFields.ts` current and `tsc -b` compares each type with it (`contract.test.ts`).
 - [ ] Posting a span batch to `POST /api/v1/spans` and to `POST /v1/traces` on staging makes the traces appear in the dashboard (the E2E suite in `e2e/`).
 - [ ] `GET /api/v1/version` on each environment returns the commit that `assert-version.sh` checked after the deploy.
 

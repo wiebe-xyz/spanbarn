@@ -10,6 +10,9 @@ type AlertType = 'latency' | 'error_rate' | 'metric_threshold'
 type AlertFormState = {
   service: string
   operation: string
+  // Not editable here: carried from the stored alert so a save keeps it (the API
+  // replaces every field on update), empty for a new alert.
+  environment: string
   type: AlertType
   threshold: string
   comparisonWindow: string
@@ -26,6 +29,7 @@ type AlertFormState = {
 const emptyForm = (): AlertFormState => ({
   service: '',
   operation: '',
+  environment: '',
   type: 'latency',
   threshold: '',
   comparisonWindow: '10',
@@ -60,6 +64,7 @@ function alertToForm(a: Alert): AlertFormState {
   return {
     service: a.service,
     operation: a.operation,
+    environment: a.environment,
     type: a.type,
     threshold: String(a.threshold),
     comparisonWindow: String(a.comparisonWindow),
@@ -171,6 +176,7 @@ export function AlertsPage(): ReactElement {
       projectId: defaultProjectId,
       service: form.service,
       operation: form.operation,
+      environment: form.environment,
       type: form.type,
       threshold: parseFloat(form.threshold),
       comparisonWindow: parseInt(form.comparisonWindow) || 10,

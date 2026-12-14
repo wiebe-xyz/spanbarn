@@ -98,7 +98,19 @@ export type TraceGroupSummary = ErrorStats &
     operation: string
     service: string
     count: number
+    /** status=error only: the newest trace of the group. */
+    exampleTraceId?: string
+    /** status=error only: the span operations that errored in the group's traces. */
+    errorOperations?: ErrorOperation[]
   }
+
+/** A span operation that errored inside a trace group. */
+type ErrorOperation = {
+  operation: string
+  service: string
+  traces: number
+  exampleTraceId: string
+}
 
 /** Full trace with all spans. */
 export type TraceDetail = {
@@ -128,6 +140,12 @@ export type Span = {
   attributes: string
   events: string
   ingestedAt: string
+  /** Set on sampled-boring spans: the time after which cleanup may delete the span. */
+  expiresAt?: string
+  /** First clean trace of its (project, operation) hour; retention keeps it past the raw window. */
+  durable?: boolean
+  /** Calls this span stands for. Absent when the span was stored without a weight. */
+  sampleWeight?: number
 }
 
 /** Dependency between services. */
