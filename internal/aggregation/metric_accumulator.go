@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/wiebe-xyz/spanbarn/internal/metrics"
@@ -36,6 +37,7 @@ type MetricAccumulator struct {
 	logger        *slog.Logger
 	now           func() time.Time
 	onPersist     func(int64) // optional: notified of rollups persisted (self-metrics)
+	running       atomic.Bool // set when Run starts; SetOnPersist must come first
 	// pending holds rollups a failed flush did not write, for the next flush.
 	pending []repository.MetricRollup
 }
@@ -46,8 +48,13 @@ type MetricAccumulator struct {
 const metricRetryWindow = repository.MetricRollupLateWrite
 
 // SetOnPersist registers a callback invoked with the number of rollups written
-// on each successful flush. Used to feed self-metrics. Call before Run.
+// on each successful flush. Used to feed self-metrics. Call before Run: a flush
+// that runs without the callback is not counted, and the field is read by the
+// Run goroutine, so a later call is a startup ordering bug and panics.
 func (a *MetricAccumulator) SetOnPersist(fn func(int64)) {
+	if a.running.Load() {
+		panic("aggregation: SetOnPersist called after Run started")
+	}
 	a.onPersist = fn
 }
 
@@ -335,6 +342,7 @@ func (a *MetricAccumulator) toRollup(k metricKey, sl *metricSlot) repository.Met
 // Run flushes closed buckets on a ticker until ctx is cancelled, then performs a
 // final flush of everything still buffered.
 func (a *MetricAccumulator) Run(ctx context.Context) {
+	a.running.Store(true)
 	ticker := time.NewTicker(a.flushInterval)
 	defer ticker.Stop()
 	for {

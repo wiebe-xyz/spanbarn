@@ -69,6 +69,7 @@ type standaloneMode struct {
 	metricsHandler    *ingest.MetricsHandler
 	logsHandler       *ingest.LogsHandler
 	metricAccumulator *aggregation.MetricAccumulator
+	selfRec           *selfmetrics.Recorder
 
 	worker          *worker.Worker
 	spanRollups     *aggregation.SpanRollups
@@ -116,7 +117,11 @@ func (s *standaloneMode) openIngest() error {
 	// long-range queries don't scan the raw metrics table. The flush reads its
 	// keys on the read-only pool before each write slot (#371).
 	s.repo.SetRollupReads(s.roDB.DB)
+	// The self-metrics recorder exists before the accumulator runs so the
+	// persist callback is set before Run starts (startIngest).
+	s.selfRec = selfmetrics.NewRecorder()
 	s.metricAccumulator = aggregation.NewMetricAccumulator(s.repo, parseAggregationInterval(cfg.AggregationInterval), 30*time.Second, logger)
+	s.metricAccumulator.SetOnPersist(s.selfRec.AddRollups)
 	s.metricsHandler.SetRollupSink(s.metricAccumulator)
 	return nil
 }
@@ -229,7 +234,7 @@ func (s *standaloneMode) wireAPI() {
 
 // startSelfMetrics has SpanBarn report its own OTLP metrics for dogfooding.
 func (s *standaloneMode) startSelfMetrics() {
-	selfRec := selfmetrics.NewRecorder()
+	selfRec := s.selfRec
 	selfRec.RegisterGauge("spanbarn.spool.bytes", map[string]string{"dir": s.cfg.SpoolDir}, func() float64 {
 		return float64(s.eventSpool.Size())
 	})
@@ -237,7 +242,6 @@ func (s *standaloneMode) startSelfMetrics() {
 	registerMemoryGauges(selfRec)
 	registerStorageMetrics(selfRec, s.retentionWorker.Stats)
 	safeGo("self-boards", &s.wg, func() { ensureSelfBoards(s.cfg, s.repo, s.logger) })
-	s.metricAccumulator.SetOnPersist(selfRec.AddRollups)
 	s.apiServer.SetSelfMetricsRecorder(selfRec)
 	startSelfMetrics(s.ctx, s.cfg, &s.wg, selfRec, s.logger)
 }
