@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/wiebe-xyz/spanbarn/internal/auth"
 	"github.com/wiebe-xyz/spanbarn/internal/observability"
 )
 
@@ -189,74 +188,6 @@ func maxBodyBytesMiddleware(maxBytes int64, next http.Handler) http.Handler {
 // contents through response-timing differences.
 func secretEqual(a, b string) bool {
 	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
-}
-
-// apiKeyAuth validates the X-SpanBarn-Api-Key header.
-func apiKeyAuth(apiKey string, next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		key := r.Header.Get("X-SpanBarn-Api-Key")
-		if key == "" {
-			writeError(w, http.StatusUnauthorized, "missing API key", "set X-SpanBarn-Api-Key header")
-			return
-		}
-		if !secretEqual(key, apiKey) {
-			writeError(w, http.StatusUnauthorized, "invalid API key", "")
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
-// apiKeyOrBearerAuth validates X-SpanBarn-Api-Key or Authorization: Bearer header.
-// This supports both the native SpanBarn header and the common OTel Bearer pattern.
-func apiKeyOrBearerAuth(apiKey string, next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		key := r.Header.Get("X-SpanBarn-Api-Key")
-		if key == "" {
-			// Fall back to Authorization: Bearer.
-			auth := r.Header.Get("Authorization")
-			if strings.HasPrefix(auth, "Bearer ") {
-				key = strings.TrimPrefix(auth, "Bearer ")
-			}
-		}
-		if key == "" {
-			writeError(w, http.StatusUnauthorized, "missing API key", "set X-SpanBarn-Api-Key or Authorization: Bearer header")
-			return
-		}
-		if !secretEqual(key, apiKey) {
-			writeError(w, http.StatusUnauthorized, "invalid API key", "")
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
-// authorizerOrBearerAuth validates X-SpanBarn-Api-Key or Authorization: Bearer
-// against the Authorizer (static + DB keys).
-func authorizerOrBearerAuth(a *auth.Authorizer, next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		key := r.Header.Get("X-SpanBarn-Api-Key")
-		if key == "" {
-			ah := r.Header.Get("Authorization")
-			if strings.HasPrefix(ah, "Bearer ") {
-				key = strings.TrimPrefix(ah, "Bearer ")
-			}
-		}
-		if key == "" {
-			writeError(w, http.StatusUnauthorized, "missing API key", "set X-SpanBarn-Api-Key or Authorization: Bearer header")
-			return
-		}
-		ident, err := a.AuthorizeIdentity(key)
-		if err != nil {
-			writeKeyError(w, err)
-			return
-		}
-		recordKeyCaller(r, ident)
-		ctx := SetProjectID(r.Context(), ident.ProjectID)
-		ctx = SetScope(ctx, ident.Scope)
-		ctx = SetEnvironment(ctx, ident.Environment)
-		next.ServeHTTP(w, r.WithContext(ctx))
-	})
 }
 
 // readBudgetExempt lists the API GETs that stream for as long as the client

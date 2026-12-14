@@ -91,27 +91,8 @@ func GetWebSession(ctx context.Context) (service.WebSession, bool) {
 // APIKeyMiddleware validates the X-SpanBarn-Api-Key header and sets the
 // project ID and scope in the request context.
 func APIKeyMiddleware(authorizer *auth.Authorizer) func(http.Handler) http.Handler {
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			key := r.Header.Get("X-SpanBarn-Api-Key")
-			if key == "" {
-				writeError(w, http.StatusUnauthorized, "missing API key", "")
-				return
-			}
-
-			ident, err := authorizer.AuthorizeIdentity(key)
-			if err != nil {
-				writeKeyError(w, err)
-				return
-			}
-
-			recordKeyCaller(r, ident)
-			ctx := SetProjectID(r.Context(), ident.ProjectID)
-			ctx = SetScope(ctx, ident.Scope)
-			ctx = SetEnvironment(ctx, ident.Environment)
-			next.ServeHTTP(w, r.WithContext(ctx))
-		})
-	}
+	check := keyCheck{authorizer: authorizer}
+	return func(next http.Handler) http.Handler { return keyAuth(check, false, next) }
 }
 
 // SessionOrReadKey authorizes read/query endpoints with any of:
