@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo, type ReactElement } from 'react'
+import { useState, useMemo, type ReactElement } from 'react'
 import { useParams, useNavigate, Link } from 'react-router-dom'
 import { ChevronRight } from 'lucide-react'
 import {
@@ -19,54 +19,35 @@ import { api } from '../api/client'
 import type { TimeseriesBucket, TraceSummary } from '../api/types'
 import { TimeRangeSelector } from '../components/TimeRangeSelector'
 import { getTimeRange, RANGES } from '../utils/timeRange'
+import { useRangeQuery } from '../utils/useRangeQuery'
 import { formatDuration } from '../utils/format'
 import { useTimeRange } from '../contexts/useTimeRange'
+
+const NO_DATA = { timeseries: [] as TimeseriesBucket[], traces: [] as TraceSummary[], compareTs: [] as TimeseriesBucket[] }
 
 export function OperationDetailPage(): ReactElement {
   const { service, operation } = useParams<{ service: string; operation: string }>()
   const navigate = useNavigate()
   const { range, setRange } = useTimeRange()
-  const [timeseries, setTimeseries] = useState<TimeseriesBucket[]>([])
-  const [compareTs, setCompareTs] = useState<TimeseriesBucket[]>([])
-  const [traces, setTraces] = useState<TraceSummary[]>([])
-  const [loading, setLoading] = useState(true)
   const [compare, setCompare] = useState(false)
 
-  const rangeHours = useMemo(() => {
-    const r = RANGES.find((r) => r.value === range)
-    return r ? r.hours : 1
-  }, [range])
-
-  const fetchData = useCallback(async () => {
-    if (!service || !operation) return
+  const { data, loading } = useRangeQuery(`${service}|${operation}|${range}|${compare}`, async () => {
+    if (!service || !operation) return NO_DATA
     const { from, to } = getTimeRange(range)
-    try {
-      const promises: Promise<unknown>[] = [
-        api.getTimeseries(service, operation, from, to),
-        api.searchTraces({ service, operation, from, to, limit: 20 }),
-      ]
-
-      if (compare) {
-        const prevTo = new Date(new Date(from).getTime())
-        const prevFrom = new Date(prevTo.getTime() - rangeHours * 3600_000)
-        promises.push(api.getTimeseries(service, operation, prevFrom.toISOString(), prevTo.toISOString()))
-      }
-
-      const results = await Promise.all(promises)
-      setTimeseries((results[0] as TimeseriesBucket[]) ?? [])
-      setTraces((results[1] as TraceSummary[]) ?? [])
-      setCompareTs(compare ? ((results[2] as TimeseriesBucket[]) ?? []) : [])
-    } catch {
-      // handled by client
-    } finally {
-      setLoading(false)
-    }
-  }, [service, operation, range, compare, rangeHours])
-
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- data fetching is a valid effect pattern
-    void fetchData()
-  }, [fetchData])
+    // The compare line is the previous window of the same length, ending where this one starts.
+    const hours = RANGES.find((r) => r.value === range)?.hours ?? 1
+    const prevTo = new Date(from)
+    const prevFrom = new Date(prevTo.getTime() - hours * 3600_000)
+    const [current, recent, previous] = await Promise.all([
+      api.getTimeseries(service, operation, from, to),
+      api.searchTraces({ service, operation, from, to, limit: 20 }),
+      compare ? api.getTimeseries(service, operation, prevFrom.toISOString(), prevTo.toISOString()) : null,
+    ])
+    return { timeseries: current ?? [], traces: recent ?? [], compareTs: previous ?? [] }
+  })
+  const timeseries = useMemo(() => data?.timeseries ?? [], [data])
+  const compareTs = useMemo(() => data?.compareTs ?? [], [data])
+  const traces = useMemo(() => data?.traces ?? [], [data])
 
   const chartData = timeseries.map((b, i) => {
     const base = {
