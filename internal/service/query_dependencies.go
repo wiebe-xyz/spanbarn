@@ -90,12 +90,14 @@ func (a *dependencyAggregator) summaries(sampleRate float64) []DependencySummary
 			Target:     k.target,
 			TargetType: k.targetType,
 			CallCount:  f.calls,
-			ErrorCount: f.errors,
-			ErrorRate:  f.errorRate,
-			P50Us:      f.p50,
-			P95Us:      f.p95,
-			P99Us:      f.p99,
-			Source:     SourceSpans,
+			LatencyStats: LatencyStats{
+				ErrorCount: f.errors,
+				ErrorRate:  f.errorRate,
+				P50Us:      f.p50,
+				P95Us:      f.p95,
+				P99Us:      f.p99,
+			},
+			Source: SourceSpans,
 		})
 	}
 	sort.Slice(result, func(i, j int) bool {

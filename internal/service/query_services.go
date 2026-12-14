@@ -207,14 +207,16 @@ func serviceSummaries(merged map[string]*aggStats) []ServiceSummary {
 	for svc, ms := range merged {
 		p50, p95, p99 := ms.percentiles()
 		result = append(result, ServiceSummary{
-			Service:    svc,
-			SpanCount:  ms.effective,
-			ErrorCount: ms.errorCount,
-			ErrorRate:  ms.errorRate(),
-			P50Us:      p50,
-			P95Us:      p95,
-			P99Us:      p99,
-			Source:     SourceAggregates,
+			Service:   svc,
+			SpanCount: ms.effective,
+			LatencyStats: LatencyStats{
+				ErrorCount: ms.errorCount,
+				ErrorRate:  ms.errorRate(),
+				P50Us:      p50,
+				P95Us:      p95,
+				P99Us:      p99,
+			},
+			Source: SourceAggregates,
 		})
 	}
 
@@ -273,15 +275,17 @@ func operationSummaries(byOp map[opKey]*aggStats) []OperationSummary {
 	for k, st := range byOp {
 		p50, p95, p99 := st.percentiles()
 		result = append(result, OperationSummary{
-			Operation:  k.operation,
-			Resource:   k.resource,
-			Kind:       k.kind,
-			SpanCount:  st.effective,
-			ErrorCount: st.errorCount,
-			ErrorRate:  st.errorRate(),
-			P50Us:      p50,
-			P95Us:      p95,
-			P99Us:      p99,
+			Operation: k.operation,
+			Resource:  k.resource,
+			Kind:      k.kind,
+			SpanCount: st.effective,
+			LatencyStats: LatencyStats{
+				ErrorCount: st.errorCount,
+				ErrorRate:  st.errorRate(),
+				P50Us:      p50,
+				P95Us:      p95,
+				P99Us:      p99,
+			},
 		})
 	}
 

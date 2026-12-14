@@ -75,16 +75,18 @@ func (s *QueryService) ListDatabaseQueries(ctx context.Context, projectID int64,
 		for pattern, st := range byPattern {
 			f := st.figures(sr)
 			result = append(result, DatabaseQuerySummary{
-				Pattern:     pattern,
-				Operation:   st.operation,
-				DBSystem:    st.dbSystem,
-				DBName:      st.dbName,
-				CallCount:   f.calls,
-				ErrorCount:  f.errors,
-				ErrorRate:   f.errorRate,
-				P50Us:       f.p50,
-				P95Us:       f.p95,
-				P99Us:       f.p99,
+				Pattern:   pattern,
+				Operation: st.operation,
+				DBSystem:  st.dbSystem,
+				DBName:    st.dbName,
+				CallCount: f.calls,
+				LatencyStats: LatencyStats{
+					ErrorCount: f.errors,
+					ErrorRate:  f.errorRate,
+					P50Us:      f.p50,
+					P95Us:      f.p95,
+					P99Us:      f.p99,
+				},
 				TotalTimeUs: st.totalTime,
 			})
 		}

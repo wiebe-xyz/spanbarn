@@ -115,8 +115,11 @@ func (s *QueryService) dependenciesFromRollups(ctx context.Context, projectID in
 	for k, f := range byDep {
 		out = append(out, DependencySummary{
 			Target: k.target, TargetType: k.targetType,
-			CallCount: f.effective, ErrorCount: f.errorCount, ErrorRate: f.errorRate(),
-			P50Us: f.hist.Percentile(50), P95Us: f.hist.Percentile(95), P99Us: f.hist.Percentile(99),
+			CallCount: f.effective,
+			LatencyStats: LatencyStats{
+				ErrorCount: f.errorCount, ErrorRate: f.errorRate(),
+				P50Us: f.hist.Percentile(50), P95Us: f.hist.Percentile(95), P99Us: f.hist.Percentile(99),
+			},
 			Source: SourceRollups,
 		})
 	}

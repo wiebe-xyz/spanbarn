@@ -86,8 +86,11 @@ func (s *QueryService) servicesFromRollups(ctx context.Context, projectID int64,
 	out := make([]ServiceSummary, 0, len(byService))
 	for svc, f := range byService {
 		out = append(out, ServiceSummary{
-			Service: svc, SpanCount: f.effective, ErrorCount: f.errorCount, ErrorRate: f.errorRate(),
-			P50Us: f.hist.Percentile(50), P95Us: f.hist.Percentile(95), P99Us: f.hist.Percentile(99),
+			Service: svc, SpanCount: f.effective,
+			LatencyStats: LatencyStats{
+				ErrorCount: f.errorCount, ErrorRate: f.errorRate(),
+				P50Us: f.hist.Percentile(50), P95Us: f.hist.Percentile(95), P99Us: f.hist.Percentile(99),
+			},
 			Source: SourceRollups,
 		})
 	}
