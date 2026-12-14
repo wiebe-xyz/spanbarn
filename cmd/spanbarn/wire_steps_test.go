@@ -163,6 +163,14 @@ func TestWriterSpanLedgerStoresQueuedRowsAndStops(t *testing.T) {
 	}
 
 	cancel()
+	// The consumer sits in a blocking claim of up to five seconds, and go-redis
+	// does not end that call when the context is cancelled. Waiting for it to run
+	// out raced the five-second wait below on a busy host. A row on the queue ends
+	// the claim at once, which is the signal the consumer stops on: it stores the
+	// row, sees the cancelled context and returns.
+	if err := q.PublishSpanLedger(context.Background(), []model.SpanLedgerRow{{Bucket: bucket + model.SpanLedgerBucketSeconds, ProjectID: project.ID, Accepted: 1, Forwarded: 1}}); err != nil {
+		t.Fatal(err)
+	}
 	if !waitGroupDone(&wg, 5*time.Second) {
 		t.Fatal("the ledger consumer or watch still runs after its context ended")
 	}
