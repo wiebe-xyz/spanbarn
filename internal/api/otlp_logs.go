@@ -11,22 +11,11 @@ import (
 )
 
 func (s *Server) handleOTLPLogs(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed", "")
-		return
-	}
-
-	body, ok := s.readOTLPBody(w, r)
+	var req collectorlogspb.ExportLogsServiceRequest
+	projectID, ok := s.receiveOTLP(w, r, &req)
 	if !ok {
 		return
 	}
-
-	var req collectorlogspb.ExportLogsServiceRequest
-	if !decodeOTLP(w, r, body, &req) {
-		return
-	}
-
-	projectID := GetProjectID(r.Context())
 	stampLogEnvironment(&req, GetEnvironment(r.Context()))
 	records := otlpToLogRecords(&req, projectID)
 	// Same guardrail as the trace path, and deliberately without a

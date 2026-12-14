@@ -11,6 +11,25 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+// receiveOTLP runs the steps every OTLP/HTTP signal shares before it looks at
+// the records: POST only, the body read (gzip accepted), and the request decoded
+// into req. It returns the project the key authenticated as. ok is false after
+// the error response has been written, so callers just `if !ok { return }`.
+func (s *Server) receiveOTLP(w http.ResponseWriter, r *http.Request, req proto.Message) (projectID int64, ok bool) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed", "")
+		return 0, false
+	}
+	body, ok := s.readOTLPBody(w, r)
+	if !ok {
+		return 0, false
+	}
+	if !decodeOTLP(w, r, body, req) {
+		return 0, false
+	}
+	return GetProjectID(r.Context()), true
+}
+
 // readOTLPBody reads the full request body, transparently gunzipping it when
 // the client sent Content-Encoding: gzip (the OTLP spec requires servers to
 // accept it). The size limit applies to the wire bytes (via the server-wide

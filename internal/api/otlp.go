@@ -33,22 +33,11 @@ func (s *Server) handleOTLP(w http.ResponseWriter, r *http.Request) {
 		defer span.End()
 	}
 
-	if r.Method != http.MethodPost {
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed", "")
-		return
-	}
-
-	body, ok := s.readOTLPBody(w, r)
+	var req collectorpb.ExportTraceServiceRequest
+	projectID, ok := s.receiveOTLP(w, r, &req)
 	if !ok {
 		return
 	}
-
-	var req collectorpb.ExportTraceServiceRequest
-	if !decodeOTLP(w, r, body, &req) {
-		return
-	}
-
-	projectID := GetProjectID(r.Context())
 
 	// Guardrail: OTLP arriving on the global/admin key authenticates as projectID
 	// 0, so its spans are stamped project 0 and stay invisible in every
