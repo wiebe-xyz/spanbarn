@@ -39,6 +39,10 @@ func runReaderMode(cfg config.Config, logger *slog.Logger) error {
 	logger.Info("connecting to write queue (retrying until ready)", "url", cfg.Queue.URL)
 	writeQueue, err := queue.NewRedisQueueWithRetry(readerCtx, cfg.Queue.URL)
 	if err != nil {
+		if stoppedWhileWaiting(readerCtx, err) {
+			logger.Info("shutdown requested while waiting for the write queue")
+			return nil
+		}
 		return fmt.Errorf("connect to write queue: %w", err)
 	}
 	defer writeQueue.Close()
