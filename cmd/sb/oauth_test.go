@@ -39,6 +39,7 @@ func fakeIssuer(t *testing.T) (*httptest.Server, *fakeState) {
 	mux.HandleFunc("/oauth2/token", func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
 		st.lastGrant = r.Form.Get("grant_type")
+		st.lastScope = r.Form.Get("scope")
 		switch st.lastGrant {
 		case "client_credentials":
 			u, p, ok := r.BasicAuth()
@@ -65,6 +66,7 @@ func fakeIssuer(t *testing.T) (*httptest.Server, *fakeState) {
 
 type fakeState struct {
 	lastGrant   string
+	lastScope   string
 	basicUser   string
 	basicOK     bool
 	devicePolls int

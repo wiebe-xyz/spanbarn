@@ -213,6 +213,7 @@ func clientCredentialsLogin(cfg *Config, issuer, clientID, clientSecret, scope s
 	cfg.OIDCIssuer = issuer
 	cfg.OIDCClientID = clientID
 	cfg.OIDCClientSecret = clientSecret
+	cfg.OIDCScope = scope
 	applyToken(cfg, tok)
 	return nil
 }
@@ -226,7 +227,7 @@ func refreshOIDCToken(cfg *Config) error {
 	}
 	switch cfg.AuthType {
 	case "oidc-m2m":
-		return clientCredentialsLogin(cfg, cfg.OIDCIssuer, cfg.OIDCClientID, cfg.OIDCClientSecret, "")
+		return clientCredentialsLogin(cfg, cfg.OIDCIssuer, cfg.OIDCClientID, cfg.OIDCClientSecret, cfg.OIDCScope)
 	case "oidc-device":
 		if cfg.RefreshToken == "" {
 			return fmt.Errorf("session expired and no refresh token; run: sb login --oidc")

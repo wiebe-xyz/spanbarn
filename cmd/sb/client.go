@@ -21,6 +21,7 @@ type Client struct {
 	cfg       Config
 	project   string // resolved project slug ("" → no scoping)
 	projectID int64  // cached resolved ID (0 → not yet resolved / unknown)
+	renewErr  error  // why the last attempt to renew the access token failed
 }
 
 func newClient() (*Client, error) {
@@ -81,7 +82,13 @@ func (c *Client) sendRetry(method, path string, body []byte, retried bool) (json
 	}
 
 	if resp.StatusCode >= 400 {
-		return nil, httpStatusError(resp.StatusCode, respBody)
+		err := httpStatusError(resp.StatusCode, respBody)
+		if resp.StatusCode == http.StatusUnauthorized && c.renewErr != nil {
+			// The stored credentials could have renewed the token and the
+			// renewal failed: say why, or the 401 reads as a login nobody can fix.
+			err = fmt.Errorf("%w (renewing the access token failed: %v)", err, c.renewErr)
+		}
+		return nil, err
 	}
 	return json.RawMessage(respBody), nil
 }
@@ -95,9 +102,16 @@ func (c *Client) refreshIfExpired() {
 	if time.Now().Unix() < c.cfg.TokenExpiry {
 		return
 	}
-	if err := refreshOIDCToken(&c.cfg); err == nil {
+	if c.renew(refreshOIDCToken) {
 		_ = saveConfig(c.cfg)
 	}
+}
+
+// renew runs one way of renewing the credentials, remembers why it failed and
+// reports whether it worked.
+func (c *Client) renew(do func(*Config) error) bool {
+	c.renewErr = do(&c.cfg)
+	return c.renewErr == nil
 }
 
 // setAuthHeader applies the credentials by precedence: API key, then OIDC
@@ -118,15 +132,19 @@ func (c *Client) setAuthHeader(req *http.Request) {
 func (c *Client) reauthenticate() bool {
 	switch {
 	case c.cfg.AuthType == "oidc-device" || c.cfg.AuthType == "oidc-m2m":
-		if err := refreshOIDCToken(&c.cfg); err != nil {
+		if !c.renew(refreshOIDCToken) {
 			return false
 		}
 	case c.cfg.Username != "" && c.cfg.Password != "":
-		token, err := loginWithPassword(c.base, c.cfg.Username, c.cfg.Password)
-		if err != nil {
+		if !c.renew(func(cfg *Config) error {
+			token, err := loginWithPassword(c.base, cfg.Username, cfg.Password)
+			if err == nil {
+				cfg.SessionToken = token
+			}
+			return err
+		}) {
 			return false
 		}
-		c.cfg.SessionToken = token
 	default:
 		return false
 	}

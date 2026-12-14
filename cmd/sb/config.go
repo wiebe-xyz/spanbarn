@@ -31,6 +31,7 @@ type Config struct {
 	OIDCIssuer       string `json:"oidc_issuer,omitempty"`
 	OIDCClientID     string `json:"oidc_client_id,omitempty"`
 	OIDCClientSecret string `json:"oidc_client_secret,omitempty"` // m2m only
+	OIDCScope        string `json:"oidc_scope,omitempty"`         // m2m only: the scope asked at login, asked again at every renewal
 	AccessToken      string `json:"access_token,omitempty"`
 	RefreshToken     string `json:"refresh_token,omitempty"` // device only
 	TokenExpiry      int64  `json:"token_expiry,omitempty"`  // unix seconds
