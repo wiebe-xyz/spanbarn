@@ -89,11 +89,7 @@ func (c *logTrimCursors) reset() {
 // the placeholder sampledAfter.
 func logProtectedSQL(table, sampledAfter string) string {
 	return table + `.trace_id IS NOT NULL AND (
-		           EXISTS (
-		               SELECT 1 FROM pinned_traces p
-		               WHERE p.project_id = ` + table + `.project_id
-		                 AND p.trace_id = ` + table + `.trace_id
-		           )
+		           ` + pinnedTraceSQL(table) + `
 		           OR EXISTS (
 		               SELECT 1 FROM error_samples e
 		               WHERE e.trace_id = ` + table + `.trace_id

@@ -37,9 +37,7 @@ const evictChunk = 1000
 // eviction takes: no error, ingested before ?3, not pinned.
 func evictableSQL(alias string) string {
 	return alias + `.project_id = ?2 AND ` + alias + `.has_error = 0 AND ` + alias + `.ingested_at < ?3
-		  AND NOT EXISTS (SELECT 1 FROM pinned_traces p
-		                  WHERE p.project_id = ` + alias + `.project_id
-		                    AND p.trace_id = ` + alias + `.trace_id)`
+		  AND NOT ` + pinnedTraceSQL(alias)
 }
 
 // evictTraceIndex names the trace_id index of the tables keyed by trace_id
