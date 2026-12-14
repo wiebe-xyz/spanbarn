@@ -219,3 +219,28 @@ func TestTrustProxyFollowsTheEnvironmentUnlessSet(t *testing.T) {
 		t.Error("production with SPANBARN_TRUST_PROXY=false: TrustProxy on, want off")
 	}
 }
+
+// TestSelfMetricsDisabledAndStagingReadEveryBooleanSpelling pins the two
+// switches that used to read their variable as an integer: "true" parsed as 0
+// and silently left the feature as it was.
+func TestSelfMetricsDisabledAndStagingReadEveryBooleanSpelling(t *testing.T) {
+	cases := []struct {
+		value string
+		want  bool
+	}{
+		{"", false}, {"1", true}, {"true", true}, {"TRUE", true}, {"yes", true}, {"on", true},
+		{"0", false}, {"false", false}, {"no", false}, {"off", false},
+	}
+	for _, c := range cases {
+		clearSpanbarnEnv(t)
+		t.Setenv("SPANBARN_SELF_METRICS_DISABLED", c.value)
+		t.Setenv("SPANBARN_SPAN_STAGING_ENABLED", c.value)
+		got := Load()
+		if got.Self.MetricsDisabled != c.want {
+			t.Errorf("SPANBARN_SELF_METRICS_DISABLED=%q: MetricsDisabled = %v, want %v", c.value, got.Self.MetricsDisabled, c.want)
+		}
+		if got.TraceBuffer.StagingEnabled != c.want {
+			t.Errorf("SPANBARN_SPAN_STAGING_ENABLED=%q: StagingEnabled = %v, want %v", c.value, got.TraceBuffer.StagingEnabled, c.want)
+		}
+	}
+}

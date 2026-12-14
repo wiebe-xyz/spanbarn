@@ -28,7 +28,7 @@ var zeroAllowedKeys = []string{
 
 // minIntSettings is a floor on how many integer settings the scan must find.
 // A scan that reads nothing would pass every assertion below.
-const minIntSettings = 58
+const minIntSettings = 56
 
 type intSetting struct {
 	helper string

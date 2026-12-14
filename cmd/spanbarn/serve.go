@@ -73,6 +73,14 @@ func shutdownHTTP(httpServer *http.Server, logger *slog.Logger, errMsg string) {
 	}
 }
 
+// stoppedWhileWaiting reports whether err only says that the process was told
+// to stop (SIGTERM, interrupt) while it waited for the write queue. That is the
+// orchestrator ending the pod during a rollout, not a failure: the caller
+// returns nil, so the exit code is 0 and no "fatal" error is reported.
+func stoppedWhileWaiting(ctx context.Context, err error) bool {
+	return err != nil && ctx.Err() != nil && errors.Is(err, context.Canceled)
+}
+
 // startGRPC serves the gRPC ingest endpoint when cfg.GRPCAddr is set.
 func startGRPC(ctx context.Context, cfg config.Config, wg *sync.WaitGroup, apiServer *api.Server, logger *slog.Logger) {
 	if cfg.GRPCAddr == "" {
