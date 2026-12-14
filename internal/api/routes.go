@@ -70,7 +70,7 @@ func (s *Server) registerPublicRoutes(env *routeEnv) {
 	// Me endpoint — session auth required. Returns the current user's display
 	// name so the SPA can show it in the profile chip without a cross-origin
 	// request to IamBarn.
-	if s.sessions != nil {
+	if s.requires(depSessions) {
 		s.mux.Handle("/api/v1/me", env.apiRL(env.sessionAuth(http.HandlerFunc(s.handleMe))))
 	}
 
@@ -81,7 +81,7 @@ func (s *Server) registerPublicRoutes(env *routeEnv) {
 	// Registered unconditionally — handleIAMProxy returns 404 when OIDC is
 	// not configured. (SetOIDCClient runs after registerRoutes, so we cannot
 	// gate registration on s.oidc != nil here.)
-	if s.sessions != nil {
+	if s.requires(depSessions) {
 		s.mux.Handle("/api/iam-proxy/", env.sessionAuth(http.HandlerFunc(s.handleIAMProxy)))
 	}
 
@@ -93,7 +93,7 @@ func (s *Server) registerPublicRoutes(env *routeEnv) {
 	s.registerOIDCRoutes(env)
 
 	// Metrics endpoint.
-	if s.metrics != nil {
+	if s.requires(depMetrics) {
 		s.mux.Handle("/metrics", s.metrics.Handler(s.metricsToken))
 	}
 
@@ -105,7 +105,7 @@ func (s *Server) registerPublicRoutes(env *routeEnv) {
 
 	// Setup guide: it carries an ingest key, so it needs a web session. GET
 	// reads, POST creates the pending project (see handleSetup).
-	if s.repo != nil {
+	if s.requires(depRepo) {
 		s.mux.Handle("/api/v1/setup/{slug}", env.apiRL(env.sessionAuth(http.HandlerFunc(s.handleSetup))))
 	}
 }
@@ -116,7 +116,7 @@ func (s *Server) registerPublicRoutes(env *routeEnv) {
 // serves neither. The routes live on authMux, which NewServerWithQuery puts in
 // front of the middleware chain.
 func (s *Server) registerAuthRoutes() {
-	if s.sessions == nil || s.login == nil {
+	if !s.requires(depSessions, depLogin) {
 		return
 	}
 	loginLimiter := NewRateLimiter(s.login.loginRate, s.login.ingestRate, s.login.apiRate)
@@ -152,7 +152,7 @@ func (s *Server) registerIngestRoutes(env *routeEnv) {
 
 	// Internal ingest endpoint — used by ingest pods to forward spans to writer.
 	// Uses raw API key auth (pod-to-pod, no need for SHA256/DB lookup).
-	if s.ingest != nil {
+	if s.requires(depIngest) {
 		internalAuth := func(next http.Handler) http.Handler { return apiKeyOrBearerAuth(s.apiKey, next) }
 		s.mux.Handle("/internal/v1/ingest", internalAuth(http.HandlerFunc(s.handleInternalIngest)))
 	}
@@ -169,27 +169,27 @@ func (s *Server) registerIngestRoutes(env *routeEnv) {
 	// ungated — it is the pod-to-pod forwarding path, and refusing there would
 	// strand records in the sender's spool, which rotates and drops them.
 	shed := s.admission.Middleware()
-	if s.ingest != nil {
+	if s.requires(depIngest) {
 		s.mux.Handle("/api/v1/spans", ingestRL(ingestAuth(shed(http.HandlerFunc(s.handleIngest)))))
 		// OTLP/HTTP trace endpoint — only registered when there is an ingest handler.
 		s.mux.Handle("/v1/traces", ingestRL(otlpAuth(shed(http.HandlerFunc(s.handleOTLP)))))
 	}
-	if s.metricsIngest != nil {
+	if s.requires(depMetricsIngest) {
 		// OTLP/HTTP metrics endpoint.
 		s.mux.Handle("/v1/metrics", ingestRL(otlpAuth(shed(http.HandlerFunc(s.handleOTLPMetrics)))))
 	}
-	if s.logsIngest != nil {
+	if s.requires(depLogsIngest) {
 		// OTLP/HTTP logs endpoint.
 		s.mux.Handle("/v1/logs", ingestRL(otlpAuth(shed(http.HandlerFunc(s.handleOTLPLogs)))))
 	}
 
 	// Frontend telemetry — session auth, accepts same format as /api/v1/spans.
-	if s.ingest != nil && s.sessions != nil {
+	if s.requires(depIngest, depSessions) {
 		s.mux.Handle("/api/v1/telemetry", ingestRL(env.sessionAuth(http.HandlerFunc(s.handleIngest))))
 	}
 
 	// E2E session endpoint — API key auth required; only works when e2e_enabled.
-	if s.repo != nil && s.sessions != nil && s.authorizer != nil {
+	if s.requires(depRepo, depSessions, depAuthorizer) {
 		s.mux.Handle("/api/v1/e2e/session", ingestRL(ingestAuth(http.HandlerFunc(s.handleE2ESession))))
 	}
 }
@@ -201,17 +201,17 @@ func (s *Server) registerQueryRoutes(env *routeEnv) {
 
 	// Query endpoints — rate limited + session auth required.
 	// List/aggregate endpoints get a short cache (30s); detail endpoints are not cached.
-	if s.querySvc != nil && s.sessions != nil {
+	if s.requires(depQuerySvc, depSessions) {
 		s.registerTraceQueryRoutes(env)
 	}
 
 	// Live tail SSE endpoint — session auth required.
-	if s.ingest != nil && s.sessions != nil {
+	if s.requires(depIngest, depSessions) {
 		lth := &liveTailHandler{broadcaster: s.ingest.Broadcaster()}
 		s.mux.Handle("/api/v1/spans/live", sessionAuth(lth))
 	}
 
-	if s.repo != nil && s.sessions != nil {
+	if s.requires(depRepo, depSessions) {
 		s.registerMetricsAndLogsRoutes(env)
 	}
 }
@@ -274,7 +274,7 @@ func (s *Server) registerTraceQueryRoutes(env *routeEnv) {
 // registerManagementRoutes mounts the session-authenticated endpoints for
 // alerts, settings, saved queries, boards, trace exclusions and export.
 func (s *Server) registerManagementRoutes(env *routeEnv) {
-	if s.repo == nil || s.sessions == nil {
+	if !s.requires(depRepo, depSessions) {
 		return
 	}
 	apiRL := env.apiRL
@@ -319,7 +319,7 @@ func (s *Server) registerManagementRoutes(env *routeEnv) {
 // registerProjectRoutes mounts the project endpoints: read auth (session or
 // read key) for listing; the middleware blocks mutating methods for API keys.
 func (s *Server) registerProjectRoutes(env *routeEnv) {
-	if s.repo == nil || s.sessions == nil {
+	if !s.requires(depRepo, depSessions) {
 		return
 	}
 	ph := &projectHandlers{svc: s.projectService(), settings: service.NewSettingsService(s.repo), cache: s.cache}
@@ -361,7 +361,7 @@ func (s *Server) registerMetricsAndLogsRoutes(env *routeEnv) {
 // sends an old project id to the project it was merged into.
 func (s *Server) readAuthMiddleware() func(http.Handler) http.Handler {
 	auth := SessionOrReadKey(s.sessions, s.authorizer, s.oidcClient)
-	if s.repo == nil {
+	if !s.requires(depRepo) {
 		return auth
 	}
 	projects := s.projectService()
