@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -26,12 +27,11 @@ type OIDCConfig struct {
 	ClientSecret string
 	RedirectURL  string // e.g. https://spanbarn.wiebe.xyz/api/v1/oidc/callback
 
-	// RequiredOrganizationID lists the IamBarn organizations whose members may
-	// sign in: one id, or several separated by commas (the owner's organization
-	// plus an explicit allowlist). Roles only mean something inside an allowed
-	// organization, so a token from any other organization is refused, and an
-	// empty value refuses every token.
-	RequiredOrganizationID string
+	// RequiredOrganizationIDs lists the IamBarn organizations whose members may
+	// sign in: the owner's organization first, then an explicit allowlist. Roles
+	// only mean something inside an allowed organization, so a token from any
+	// other organization is refused, and an empty list refuses every token.
+	RequiredOrganizationIDs []string
 
 	// ResourceAudiences lists the audiences accepted on IamBarn access-token
 	// JWTs when SpanBarn acts as an OAuth2 resource server (the `sb` CLI's
@@ -394,12 +394,7 @@ func (c *OIDCClient) organizationAllowed(id string) bool {
 	if id == "" {
 		return false
 	}
-	for _, allowed := range strings.Split(c.cfg.RequiredOrganizationID, ",") {
-		if strings.TrimSpace(allowed) == id {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(c.cfg.RequiredOrganizationIDs, id)
 }
 
 // Allowed returns true if the claims grant access to this barn: an

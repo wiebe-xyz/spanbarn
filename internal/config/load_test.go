@@ -162,7 +162,7 @@ func TestLoadNestedGroupsReadTheirVariables(t *testing.T) {
 		got, want any
 	}{
 		{"OIDC", cfg.OIDC, OIDCConfig{Issuer: "iss", ClientID: "cid", ClientSecret: "sec", RedirectURL: "https://app.example/cb",
-			OrganizationID: "o1", ExtraOrganizationIDs: "o2,o3", ResourceAudiences: []string{"a1", "a2"}, CLIClientID: "cli",
+			OrganizationID: "o1", ExtraOrganizationIDs: []string{"o2", "o3"}, ResourceAudiences: []string{"a1", "a2"}, CLIClientID: "cli",
 			PostLogoutRedirectURI: "https://app.example/bye", RefreshGraceSeconds: 77}},
 		{"Self", cfg.Self, SelfConfig{Endpoint: "se", APIKey: "sk", MetricsIntervalSec: 5, MetricsDisabled: true}},
 		{"BugBarn", cfg.BugBarn, BugBarnConfig{Endpoint: "be", APIKey: "bk"}},

@@ -22,7 +22,7 @@ func (f fakeProjectLookup) ByID(id int64) (service.Project, error) {
 // TestOrganizationScopeMatrix is #557: an organization besides the owner's reads
 // only the projects that list it, and only reads.
 func TestOrganizationScopeMatrix(t *testing.T) {
-	oc := auth.NewOIDCClient(auth.OIDCConfig{RequiredOrganizationID: "org-owner,org-e2e"})
+	oc := auth.NewOIDCClient(auth.OIDCConfig{RequiredOrganizationIDs: []string{"org-owner", "org-e2e"}})
 	projects := fakeProjectLookup{
 		1: {ID: 1, Slug: "shared", OrganizationIDs: "org-e2e"},
 		2: {ID: 2, Slug: "private"},
@@ -68,7 +68,7 @@ func TestOrganizationScopeMatrix(t *testing.T) {
 }
 
 func TestOrganizationScopeFiltersTheProjectList(t *testing.T) {
-	oc := auth.NewOIDCClient(auth.OIDCConfig{RequiredOrganizationID: "org-owner,org-e2e"})
+	oc := auth.NewOIDCClient(auth.OIDCConfig{RequiredOrganizationIDs: []string{"org-owner", "org-e2e"}})
 	all := []service.Project{
 		{ID: 1, OrganizationIDs: "org-e2e"}, {ID: 2}, {ID: 3, OrganizationIDs: "org-other,org-e2e"},
 	}

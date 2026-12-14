@@ -1,6 +1,9 @@
 package config
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestPostLogoutRedirectURIDefault(t *testing.T) {
 	t.Setenv("SPANBARN_OIDC_REDIRECT_URL", "https://spanbarn.example.com/api/v1/oidc/callback")
@@ -136,23 +139,35 @@ func TestTraceBufferMinPerHour(t *testing.T) {
 
 func TestOIDCAllowedOrganizations(t *testing.T) {
 	cases := []struct {
-		name        string
-		home, extra string
-		want        string
+		name  string
+		home  string
+		extra []string
+		want  []string
 	}{
-		{"neither", "", "", ""},
-		{"home only", "org_a", "", "org_a"},
-		{"extra only", "", "org_b", "org_b"},
-		{"both", "org_a", "org_b,org_c", "org_a,org_b,org_c"},
-		{"spaces", " org_a ", " org_b ", "org_a,org_b"},
+		{"neither", "", nil, nil},
+		{"home only", "org_a", nil, []string{"org_a"}},
+		{"extra only", "", []string{"org_b"}, []string{"org_b"}},
+		{"both", "org_a", []string{"org_b", "org_c"}, []string{"org_a", "org_b", "org_c"}},
+		{"spaces", " org_a ", []string{" org_b "}, []string{"org_a", "org_b"}},
+		{"blank extra", "org_a", []string{"", "  "}, []string{"org_a"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			got := OIDCConfig{OrganizationID: tc.home, ExtraOrganizationIDs: tc.extra}.AllowedOrganizations()
-			if got != tc.want {
+			if !slices.Equal(got, tc.want) {
 				t.Fatalf("AllowedOrganizations = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// The environment variable stays a comma separated list; Load splits it once.
+func TestLoadSplitsTheOrganizationEnvironment(t *testing.T) {
+	t.Setenv("SPANBARN_OIDC_ORGANIZATION_ID", "org_a")
+	t.Setenv("SPANBARN_OIDC_EXTRA_ORGANIZATION_IDS", " org_b , org_c,")
+	got := Load().OIDC.AllowedOrganizations()
+	if want := []string{"org_a", "org_b", "org_c"}; !slices.Equal(got, want) {
+		t.Fatalf("AllowedOrganizations = %q, want %q", got, want)
 	}
 }
 

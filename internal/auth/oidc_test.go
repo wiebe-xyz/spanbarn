@@ -4,11 +4,11 @@ import "testing"
 
 func TestOIDCClientAllowed(t *testing.T) {
 	cli := NewOIDCClient(OIDCConfig{
-		Issuer:                 "https://iam.example.com",
-		ClientID:               "spanbarn",
-		ClientSecret:           "sek",
-		RedirectURL:            "https://spanbarn.example.com/api/v1/oidc/callback",
-		RequiredOrganizationID: "org_home",
+		Issuer:                  "https://iam.example.com",
+		ClientID:                "spanbarn",
+		ClientSecret:            "sek",
+		RedirectURL:             "https://spanbarn.example.com/api/v1/oidc/callback",
+		RequiredOrganizationIDs: []string{"org_home"},
 	})
 
 	cases := []struct {
@@ -88,7 +88,7 @@ func TestOIDCClientAllowedRefusesWhenOrganizationUnset(t *testing.T) {
 }
 
 func TestOIDCClientAllowedOrganizationList(t *testing.T) {
-	c := NewOIDCClient(OIDCConfig{RequiredOrganizationID: "org_home, org_e2e"})
+	c := NewOIDCClient(OIDCConfig{RequiredOrganizationIDs: []string{"org_home", "org_e2e"}})
 	cases := []struct {
 		name   string
 		claims OIDCClaims
@@ -107,5 +107,15 @@ func TestOIDCClientAllowedOrganizationList(t *testing.T) {
 				t.Fatalf("Allowed = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestOwnerOrganizationIsTheFirstListed(t *testing.T) {
+	c := NewOIDCClient(OIDCConfig{RequiredOrganizationIDs: []string{"org_home", "org_e2e"}})
+	if got := c.OwnerOrganization(); got != "org_home" {
+		t.Fatalf("OwnerOrganization = %q, want org_home", got)
+	}
+	if got := NewOIDCClient(OIDCConfig{}).OwnerOrganization(); got != "" {
+		t.Fatalf("OwnerOrganization with no list = %q, want empty", got)
 	}
 }

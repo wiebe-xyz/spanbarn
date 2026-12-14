@@ -245,7 +245,7 @@ func (f *fakeIdP) client() *auth.OIDCClient {
 		RedirectURL:           "https://spanbarn.example.com/api/v1/oidc/callback",
 		PostLogoutRedirectURI: "https://spanbarn.example.com/api/v1/oidc/logout-complete",
 
-		RequiredOrganizationID: testOrgHome,
+		RequiredOrganizationIDs: []string{testOrgHome},
 	})
 }
 
