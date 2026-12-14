@@ -24,6 +24,20 @@ check() { # name expected-rc actual-rc
     fail=$((fail + 1)); echo "FAIL $1: expected exit $2, got $3"
     printf '%s\n' "${OUT:-}" | sed "s/^/     | /" | tail -40; fi
 }
+# random_hex prints n random bytes as hex, redrawing until the Shannon entropy
+# is at least 3.5 bits per character. The gate's rules skip a value below their
+# entropy floor (3.3 for the markdown rule), and a rare flat draw would read as a
+# clean scan and fail the self-test for no reason in the gate.
+random_hex() { # bytes
+  local v
+  while :; do
+    v=$(head -c "$1" /dev/urandom | od -An -tx1 | tr -d ' \n')
+    if awk -v s="$v" 'BEGIN { n = length(s); for (i = 1; i <= n; i++) c[substr(s, i, 1)]++
+        for (k in c) { p = c[k] / n; h -= p * log(p) / log(2) } exit !(h >= 3.5) }'; then
+      printf '%s' "$v"; return
+    fi
+  done
+}
 has() { # name needle haystack
   case "$3" in *"$2"*) pass=$((pass + 1)); echo "ok   $1" ;; *) fail=$((fail + 1)); echo "FAIL $1: output lacks '$2'" ;; esac
 }
@@ -49,7 +63,7 @@ new_repo() {
 commit() { (cd "$1" && git add -A && git commit -q -m "$2"); }
 
 # A finite read: `tr </dev/urandom | head` never exits on the runner, where SIGPIPE is ignored.
-TOKEN="ghp_$(head -c 18 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+TOKEN="ghp_$(random_hex 18)"
 
 # ---- repo with a secret committed and then removed (history keeps it)
 R=$(new_repo planted)
@@ -69,8 +83,8 @@ run "$R" report diff "$BASE_CLEAN";  check "diff, report: planted secret exits 0
 has "diff, report: finding is counted" "findings=1" "$OUT"
 
 # ---- credentials written into documentation (the specs/016 shape) fire the custom rules
-VAL=$(head -c 20 /dev/urandom | od -An -tx1 | tr -d ' \n')
-SEED=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
+VAL=$(random_hex 20)
+SEED=$(random_hex 32)
 RD=$(new_repo docs)
 BASE_DOCS=$(cd "$RD" && git rev-parse HEAD)
 printf '%s\n' "- \`EXAMPLE_INGEST_KEY\` — \`$VAL\`" > "$RD/spec.md"
