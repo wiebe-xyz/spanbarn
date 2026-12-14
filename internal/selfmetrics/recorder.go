@@ -95,6 +95,16 @@ func (r *Recorder) AddRollups(n int64) {
 	r.mu.Unlock()
 }
 
+// Rollups returns the metric rollups recorded as persisted so far.
+func (r *Recorder) Rollups() int64 {
+	if r == nil {
+		return 0
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.rollups
+}
+
 // RegisterGauge adds a sampled gauge read on each snapshot. fn is invoked
 // without the recorder lock held, so it may safely do I/O (e.g. a redis LLEN).
 func (r *Recorder) RegisterGauge(name string, attrs map[string]string, fn func() float64) {

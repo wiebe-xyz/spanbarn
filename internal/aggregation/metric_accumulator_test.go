@@ -394,3 +394,36 @@ func TestMetricAccumulatorKeepsEnvironmentsApart(t *testing.T) {
 		t.Errorf("counts by fingerprint = %v", counts)
 	}
 }
+
+// onPersist is read by the Run goroutine, so a callback set after Run started
+// is a startup ordering bug (H60). It must fail loudly at startup instead of
+// racing or silently dropping the count of the first flushes.
+func TestSetOnPersistAfterRunPanics(t *testing.T) {
+	acc := NewMetricAccumulator(&fakeRollupWriter{}, time.Minute, time.Minute, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	acc.Run(ctx) // returns at once on the cancelled context, but has started
+
+	defer func() {
+		if recover() == nil {
+			t.Fatal("SetOnPersist after Run did not panic")
+		}
+	}()
+	acc.SetOnPersist(func(int64) {})
+}
+
+func TestSetOnPersistBeforeRunCountsTheFirstFlush(t *testing.T) {
+	base := time.Date(2026, 6, 16, 12, 0, 0, 0, time.UTC)
+	now := base.Add(90 * time.Second)
+	acc := NewMetricAccumulator(&fakeRollupWriter{}, time.Minute, time.Minute, nil)
+	acc.now = func() time.Time { return now }
+	var persisted int64
+	acc.SetOnPersist(func(n int64) { persisted += n })
+	acc.AddMetric(gaugeRec("a", `{}`, uint64(base.Add(10*time.Second).UnixNano()), 1))
+	if err := acc.Flush(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if persisted != 1 {
+		t.Fatalf("persisted = %d, want 1", persisted)
+	}
+}
