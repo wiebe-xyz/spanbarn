@@ -12,14 +12,12 @@ import (
 	"time"
 
 	"github.com/wiebe-xyz/spanbarn/internal/aggregation"
-	"github.com/wiebe-xyz/spanbarn/internal/alert"
 	"github.com/wiebe-xyz/spanbarn/internal/api"
 	"github.com/wiebe-xyz/spanbarn/internal/auth"
 	"github.com/wiebe-xyz/spanbarn/internal/config"
 	"github.com/wiebe-xyz/spanbarn/internal/queue"
 	"github.com/wiebe-xyz/spanbarn/internal/releasemark"
 	"github.com/wiebe-xyz/spanbarn/internal/repository"
-	"github.com/wiebe-xyz/spanbarn/internal/repository/engine"
 	"github.com/wiebe-xyz/spanbarn/internal/sampling"
 	"github.com/wiebe-xyz/spanbarn/internal/selfmetrics"
 	"github.com/wiebe-xyz/spanbarn/internal/service"
@@ -99,10 +97,7 @@ type writerMode struct {
 	httpServer *http.Server
 	httpErrCh  chan error
 
-	store     *engine.Storage
-	repo      *repository.Repository
-	roDB      *engine.DB
-	queryRepo *repository.Repository
+	dataHandles
 
 	authorizer *auth.Authorizer
 	ratio      *tracebuffer.CachedRatioLookup
@@ -137,32 +132,14 @@ func (w *writerMode) startHealth() {
 	w.httpErrCh = listenAsync(w.httpServer, w.logger, "writer listening")
 }
 
-// openDatabases is steps 2 and 3: the write DB (MaxOpenConns(1), used by the
-// worker, retention, aggregation and alerts) and the read-only DB for the query
-// service, so reads don't compete with writes.
+// openDatabases is steps 2 and 3: the write DB and the read-only DB for the
+// query service, so reads don't compete with writes.
 func (w *writerMode) openDatabases() error {
-	store, repo, err := openWriteRepo(w.cfg, w.logger)
+	h, err := openDataHandles(w.cfg, w.logger, &w.cleanup)
 	if err != nil {
 		return err
 	}
-	w.store, w.repo = store, repo
-	w.cleanup.addClose(store)
-
-	if err := applySeedKeys(repo, w.cfg, w.logger); err != nil {
-		return err
-	}
-	if w.cfg.AdminUsername != "" && w.cfg.AdminPassword != "" {
-		if err := bootstrapAdmin(repo, w.cfg, w.logger); err != nil {
-			return err
-		}
-	}
-
-	roDB, queryRepo, err := openQueryRepo(w.cfg)
-	if err != nil {
-		return err
-	}
-	w.roDB, w.queryRepo = roDB, queryRepo
-	w.cleanup.addClose(roDB)
+	w.dataHandles = h
 	return nil
 }
 
@@ -332,21 +309,10 @@ func (w *writerMode) startRetention() {
 	safeGo("release-marks", &w.wg, func() { releaseMarker.Run(retentionCtx) })
 }
 
-// startAlerts starts the alert runner. Alert reads run on the read-only
-// connection; the rare trigger write stays on the writable repo, which keeps
-// alert evaluation off the single writer path. SLO counting scans spans on the
-// read-only connection; counts and burn state are written on the writable repo.
+// startAlerts starts the alert runner, which keeps alert evaluation off the
+// single writer path.
 func (w *writerMode) startAlerts() {
-	notifier := alert.NewDefaultNotifier(alert.NotifierConfig{}, w.logger)
-	eval := alert.NewEvaluator(w.queryRepo, notifier, w.logger, w.ratio)
-	eval.SetTriggerWriter(w.repo)
-	eval.SetAggregateInterval(parseAggregationInterval(w.cfg.AggregationInterval))
-	runner := alert.NewRunner(eval, w.queryRepo, time.Minute, w.logger)
-	runner.SetSLOEvaluator(alert.NewSLOEvaluator(w.queryRepo, w.repo, notifier, w.logger, w.ratio))
-	var alertCtx context.Context
-	alertCtx, w.alertCancel = context.WithCancel(w.ctx)
-	w.cleanup.add(w.alertCancel)
-	safeGo("alert-runner", &w.wg, func() { runner.Run(alertCtx) })
+	w.alertCancel = startAlertRunner(w.ctx, &w.wg, &w.cleanup, w.cfg, w.logger, w.dataHandles, w.ratio)
 }
 
 // drain stops the writer after a shutdown signal. The listener stays up through
