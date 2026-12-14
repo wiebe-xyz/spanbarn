@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"log/slog"
 	"os"
 
@@ -62,14 +63,27 @@ func run() error {
 	// every named deployment terminates TLS upstream.
 	api.SetSecurePolicy(cfg.TrustedProxies, !cfg.IsDevEnvironment())
 
-	switch cfg.Mode {
-	case "ingest":
-		return runIngestMode(cfg, logger)
-	case "reader":
-		return runReaderMode(cfg, logger)
-	case "writer":
-		return runWriterMode(cfg, logger)
-	default:
-		return runStandalone(cfg, logger)
+	start, err := selectMode(cfg.Mode)
+	if err != nil {
+		return err
 	}
+	return start(cfg, logger)
+}
+
+// selectMode maps SPANBARN_MODE to the function that runs it. An unset
+// variable loads as "standalone". Any other value that names no mode is an
+// error: a typo such as "wirter" used to start a second standalone process
+// next to the real writer, with its own database and queue consumers.
+func selectMode(mode string) (func(config.Config, *slog.Logger) error, error) {
+	switch mode {
+	case "standalone":
+		return runStandalone, nil
+	case "ingest":
+		return runIngestMode, nil
+	case "reader":
+		return runReaderMode, nil
+	case "writer":
+		return runWriterMode, nil
+	}
+	return nil, fmt.Errorf("unknown SPANBARN_MODE %q: want standalone, reader, writer or ingest", mode)
 }
