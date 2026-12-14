@@ -351,52 +351,62 @@ func (s *QueryService) GetTimeseries(ctx context.Context, projectID int64, svcNa
 	env := filter.EnvironmentScope(ctx)
 	cacheKey := fmt.Sprintf("ts:%d:%s:%s:%d:%d:%d:%s", projectID, svcName, operation, from.Unix(), to.Unix(), int64(interval.Seconds()), env)
 	return readCached(ctx, s.cache, cacheKey, grain, func(ctx context.Context) ([]TimeseriesBucket, error) {
-		if out, ok, err := s.timeseriesFromRollups(ctx, projectID, svcName, operation, from, to, interval); ok {
-			return out, err
-		}
-		if operation == allOperations {
-			operation = ""
-		}
-
-		aggs, err := s.stats.QueryAggregates(repository.AggregateFilter{
-			ProjectID:   projectID,
-			Environment: env,
-			Service:     svcName,
-			Operation:   operation,
-			From:        from,
-			To:          to,
-			Limit:       100000,
-		})
-		if err != nil {
-			return nil, err
-		}
-
-		rates := s.estimator.opRates(ctx, projectID)
-		byBucket := make(map[time.Time]*aggStats)
-		for _, a := range aggs {
-			statsFor(byBucket, a.Bucket.Truncate(interval)).foldAggregate(rates.rate(a.Operation), a)
-		}
-
-		s.foldTimeseriesTail(byBucket, rates, env, projectID, svcName, operation, from, to, interval)
-
-		result := make([]TimeseriesBucket, 0, len(byBucket))
-		for b, st := range byBucket {
-			p50, p95, p99 := st.percentiles()
-			result = append(result, TimeseriesBucket{
-				Bucket:     b,
-				Count:      st.effective,
-				ErrorCount: st.errorCount,
-				P50Us:      p50,
-				P95Us:      p95,
-				P99Us:      p99,
-				Source:     SourceAggregates,
-			})
-		}
-
-		sort.Slice(result, func(i, j int) bool {
-			return result[i].Bucket.Before(result[j].Bucket)
-		})
-
-		return result, nil
+		return s.timeseriesUncached(ctx, projectID, svcName, operation, from, to, interval)
 	})
+}
+
+// timeseriesUncached reads the buckets from the rollups when they cover the
+// window, otherwise from the stored aggregates plus the not yet persisted tail.
+func (s *QueryService) timeseriesUncached(ctx context.Context, projectID int64, svcName, operation string, from, to time.Time, interval time.Duration) ([]TimeseriesBucket, error) {
+	if out, ok, err := s.timeseriesFromRollups(ctx, projectID, svcName, operation, from, to, interval); ok {
+		return out, err
+	}
+	if operation == allOperations {
+		operation = ""
+	}
+	env := filter.EnvironmentScope(ctx)
+
+	aggs, err := s.stats.QueryAggregates(repository.AggregateFilter{
+		ProjectID:   projectID,
+		Environment: env,
+		Service:     svcName,
+		Operation:   operation,
+		From:        from,
+		To:          to,
+		Limit:       100000,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	rates := s.estimator.opRates(ctx, projectID)
+	byBucket := make(map[time.Time]*aggStats)
+	for _, a := range aggs {
+		statsFor(byBucket, a.Bucket.Truncate(interval)).foldAggregate(rates.rate(a.Operation), a)
+	}
+
+	s.foldTimeseriesTail(byBucket, rates, env, projectID, svcName, operation, from, to, interval)
+	return timeseriesBuckets(byBucket), nil
+}
+
+// timeseriesBuckets turns the per-bucket stats into buckets, oldest first.
+func timeseriesBuckets(byBucket map[time.Time]*aggStats) []TimeseriesBucket {
+	result := make([]TimeseriesBucket, 0, len(byBucket))
+	for b, st := range byBucket {
+		p50, p95, p99 := st.percentiles()
+		result = append(result, TimeseriesBucket{
+			Bucket:     b,
+			Count:      st.effective,
+			ErrorCount: st.errorCount,
+			P50Us:      p50,
+			P95Us:      p95,
+			P99Us:      p99,
+			Source:     SourceAggregates,
+		})
+	}
+
+	sort.Slice(result, func(i, j int) bool {
+		return result[i].Bucket.Before(result[j].Bucket)
+	})
+	return result
 }
