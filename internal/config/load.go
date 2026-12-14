@@ -94,7 +94,7 @@ func loadSelf() SelfConfig {
 		Endpoint:           os.Getenv("SPANBARN_SELF_ENDPOINT"),
 		APIKey:             os.Getenv("SPANBARN_SELF_API_KEY"),
 		MetricsIntervalSec: getenvInt("SPANBARN_SELF_METRICS_INTERVAL_SECONDS", 30),
-		MetricsDisabled:    getenvInt("SPANBARN_SELF_METRICS_DISABLED", 0) != 0,
+		MetricsDisabled:    getenvBool("SPANBARN_SELF_METRICS_DISABLED", false),
 	}
 }
 
@@ -127,7 +127,7 @@ func loadTraceBuffer() TraceBufferConfig {
 		TTLSeconds:           getenvInt("SPANBARN_TRACE_BUFFER_TTL_SECONDS", 600),
 		RootGraceSeconds:     getenvIntAllowZero("SPANBARN_TRACE_BUFFER_ROOT_GRACE_SECONDS", 30),
 		MinPerHour:           getenvIntAllowZero("SPANBARN_TRACE_BUFFER_MIN_TRACES_PER_HOUR", 1),
-		StagingEnabled:       getenvInt("SPANBARN_SPAN_STAGING_ENABLED", 0) != 0,
+		StagingEnabled:       getenvBool("SPANBARN_SPAN_STAGING_ENABLED", false),
 		StagingMaxAgeSeconds: getenvInt("SPANBARN_STAGING_MAX_AGE_SECONDS", 900),
 	}
 }
