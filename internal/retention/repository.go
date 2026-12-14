@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/wiebe-xyz/spanbarn/internal/repository"
+	"github.com/wiebe-xyz/spanbarn/internal/repository/engine"
 )
 
 // Repository defines the data-access methods the retention worker needs. It is
@@ -16,6 +17,8 @@ type Repository interface {
 	SignalRetentionRepo
 	RollupTierRepo
 	ProjectCapRepo
+	ShardRepo
+	SpaceRepo
 }
 
 // SpanLifecycleRepo holds the span, trace summary, error sample and aggregate deletes of one cycle, the structure backfill and the aggregation read.
@@ -65,6 +68,21 @@ type ProjectCapRepo interface {
 	ListProjectIDs() ([]int64, error)
 	EvictProjectTracesOlderThan(ctx context.Context, projectID int64, cutoff time.Time) (int64, error)
 	ProjectNonErrorTraceCountCutoff(ctx context.Context, projectID int64, keepN int) (time.Time, bool, error)
+	DeleteProjectLogsOlderThan(ctx context.Context, projectID int64, cutoff time.Time) (int64, error)
+}
+
+// ShardRepo holds the time-shard file expiry and the retirement of whole shard
+// files under disk pressure. A repository without shards answers with nothing
+// to do.
+type ShardRepo interface {
+	ExpireShards(ctx context.Context, now time.Time, c repository.ShardCutoffs) (repository.ShardExpiry, error)
+	RetireOldestShard(ctx context.Context, now, errorLogCutoff time.Time) (int64, bool, error)
+	RetiringShardBytes(ctx context.Context) (int64, error)
+}
+
+// SpaceRepo measures the volume the database lives on.
+type SpaceRepo interface {
+	DBSpace(ctx context.Context, dbPath string) (engine.Space, error)
 }
 
 // repoPhases is the worker's view of one repository, one interface per phase.
@@ -74,12 +92,12 @@ type repoPhases struct {
 	signals SignalRetentionRepo
 	rollups RollupTierRepo
 	caps    ProjectCapRepo
+	shards  ShardRepo
+	space   SpaceRepo
 }
 
-// bind points the worker at repo: the full repository stays in w.repo for the
-// optional capabilities probed by type assertion, and each phase gets its own
-// narrow view of it.
+// bind points the worker at repo and gives each phase its own narrow view of it.
 func (w *RetentionWorker) bind(repo Repository) {
 	w.repo = repo
-	w.phases = repoPhases{spans: repo, expired: repo, signals: repo, rollups: repo, caps: repo}
+	w.phases = repoPhases{spans: repo, expired: repo, signals: repo, rollups: repo, caps: repo, shards: repo, space: repo}
 }

@@ -36,8 +36,8 @@ const (
 // error_samples, and delete data past its retention window. It never writes
 // aggregates: a span was counted when it was ingested (#367).
 type RetentionWorker struct {
-	// repo is the full repository, kept for the optional capabilities probed by
-	// type assertion; phases holds the narrow view each phase calls through.
+	// repo is the full repository; phases holds the narrow view each phase calls
+	// through, so a changed method signature fails to compile at the phase.
 	repo   Repository
 	phases repoPhases
 	cfg    Config

@@ -15,22 +15,31 @@ var (
 	_ SignalRetentionRepo = (*repository.Repository)(nil)
 	_ RollupTierRepo      = (*repository.Repository)(nil)
 	_ ProjectCapRepo      = (*repository.Repository)(nil)
+	_ ShardRepo           = (*repository.Repository)(nil)
+	_ SpaceRepo           = (*repository.Repository)(nil)
 )
+
+// phaseOf is the interface type T, for the phase table below.
+func phaseOf[T any]() reflect.Type { return reflect.TypeFor[T]() }
 
 func phaseTypes() map[string]reflect.Type {
 	return map[string]reflect.Type{
-		"SpanLifecycleRepo":   reflect.TypeOf((*SpanLifecycleRepo)(nil)).Elem(),
-		"ExpiredRowsRepo":     reflect.TypeOf((*ExpiredRowsRepo)(nil)).Elem(),
-		"SignalRetentionRepo": reflect.TypeOf((*SignalRetentionRepo)(nil)).Elem(),
-		"RollupTierRepo":      reflect.TypeOf((*RollupTierRepo)(nil)).Elem(),
-		"ProjectCapRepo":      reflect.TypeOf((*ProjectCapRepo)(nil)).Elem(),
+		"SpanLifecycleRepo":   phaseOf[SpanLifecycleRepo](),
+		"ExpiredRowsRepo":     phaseOf[ExpiredRowsRepo](),
+		"SignalRetentionRepo": phaseOf[SignalRetentionRepo](),
+		"RollupTierRepo":      phaseOf[RollupTierRepo](),
+		"ProjectCapRepo":      phaseOf[ProjectCapRepo](),
+		"ShardRepo":           phaseOf[ShardRepo](),
+		"SpaceRepo":           phaseOf[SpaceRepo](),
 	}
 }
 
 // The phases partition Repository: each method sits in exactly one phase and
-// together they hold the 29 methods the single interface held.
+// together they hold every method of the single interface. The shard, space and project-log
+// methods the worker once probed by type assertion are in ShardRepo, SpaceRepo
+// and ProjectCapRepo, so a changed signature fails to compile.
 func TestRepositoryPhasesPartitionTheInterface(t *testing.T) {
-	const wantMethods = 29
+	const wantMethods = 34
 	full := reflect.TypeOf((*Repository)(nil)).Elem()
 
 	owner := map[string]string{}

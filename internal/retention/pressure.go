@@ -2,8 +2,6 @@ package retention
 
 import (
 	"context"
-
-	"github.com/wiebe-xyz/spanbarn/internal/repository/engine"
 )
 
 // Tier is how much disk pressure the database is under. Retention windows are
@@ -128,14 +126,6 @@ func (t Tier) Apply(cfg Config) Config {
 	return cfg
 }
 
-// spaceReporter is the subset of the repository that can measure disk usage.
-// It is an optional capability rather than part of the Repository interface so
-// that a worker built over a repository which cannot measure space (an
-// in-memory test DB, say) simply runs unpressured instead of failing.
-type spaceReporter interface {
-	DBSpace(ctx context.Context, dbPath string) (engine.Space, error)
-}
-
 // applyDiskPressure samples the volume and shortens cfg's raw-telemetry windows
 // if the disk is filling. Returns cfg unchanged when space cannot be measured,
 // when pressure checking is disabled, or when the tier is normal.
@@ -143,11 +133,7 @@ func (w *RetentionWorker) applyDiskPressure(ctx context.Context, cfg Config) Con
 	if cfg.DBPath == "" {
 		return cfg
 	}
-	reporter, ok := w.repo.(spaceReporter)
-	if !ok {
-		return cfg
-	}
-	space, err := reporter.DBSpace(ctx, cfg.DBPath)
+	space, err := w.phases.space.DBSpace(ctx, cfg.DBPath)
 	if err != nil {
 		// A cancelled context means the process is shutting down, not that the
 		// probe is broken. Reporting it files an issue for a clean stop — the
