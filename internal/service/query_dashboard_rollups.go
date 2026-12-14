@@ -41,28 +41,28 @@ func (s *QueryService) dashboardRollupQuery(ctx context.Context, q DashboardQuer
 func (s *QueryService) dashboardCountPoints(ctx context.Context, q DashboardQuery, interval int64, g repository.DashboardGroup, rootOnly bool) ([]repository.DashboardCountPoint, string, error) {
 	if g != repository.DashboardGroupHTTPStatus || (rootOnly && s.rollupReads.HTTPStatus) {
 		if rq, ok := s.dashboardRollupQuery(ctx, q, interval, rootOnly); ok {
-			pts, err := s.repo.QueryDashboardCountsFromRollups(ctx, rq, g, dashboardTopN)
+			pts, err := s.dashboard.QueryDashboardCountsFromRollups(ctx, rq, g, dashboardTopN)
 			return pts, SourceRollups, err
 		}
 	}
-	pts, err := s.repo.QueryDashboardCounts(ctx, q.spanFilter(rootOnly), interval, g, dashboardTopN)
+	pts, err := s.dashboard.QueryDashboardCounts(ctx, q.spanFilter(rootOnly), interval, g, dashboardTopN)
 	return pts, SourceSpans, err
 }
 
 func (s *QueryService) dashboardPercentilePoints(ctx context.Context, q DashboardQuery, interval int64, g repository.DashboardGroup) ([]repository.DashboardPercentilePoint, string, error) {
 	if rq, ok := s.dashboardRollupQuery(ctx, q, interval, false); ok {
-		pts, err := s.repo.QueryDashboardPercentilesFromRollups(ctx, rq, g, dashboardTopN)
+		pts, err := s.dashboard.QueryDashboardPercentilesFromRollups(ctx, rq, g, dashboardTopN)
 		return pts, SourceRollups, err
 	}
-	pts, err := s.repo.QueryDashboardPercentiles(ctx, q.spanFilter(false), interval, g, dashboardTopN)
+	pts, err := s.dashboard.QueryDashboardPercentiles(ctx, q.spanFilter(false), interval, g, dashboardTopN)
 	return pts, SourceSpans, err
 }
 
 func (s *QueryService) dashboardHeatmapCells(ctx context.Context, q DashboardQuery, interval int64, rootOnly bool) ([]repository.DashboardHeatmapCell, string, error) {
 	if rq, ok := s.dashboardRollupQuery(ctx, q, interval, rootOnly); ok {
-		cells, err := s.repo.QueryDashboardHeatmapFromRollups(ctx, rq)
+		cells, err := s.dashboard.QueryDashboardHeatmapFromRollups(ctx, rq)
 		return cells, SourceRollups, err
 	}
-	cells, err := s.repo.QueryDashboardHeatmap(ctx, q.spanFilter(rootOnly), interval)
+	cells, err := s.dashboard.QueryDashboardHeatmap(ctx, q.spanFilter(rootOnly), interval)
 	return cells, SourceSpans, err
 }

@@ -18,7 +18,7 @@ func (s *QueryService) ListPrompts(ctx context.Context, projectID int64, from, t
 	cacheKey := fmt.Sprintf("prompts:%d:%s:%s:%d:%d", projectID, svcFilter, modelFilter, from.Unix(), to.Unix())
 	return readCached(ctx, s.cache, cacheKey, grain, func(ctx context.Context) ([]PromptSummary, error) {
 
-		groups, err := s.repo.QueryPromptGroups(ctx, repository.PromptFilter{
+		groups, err := s.prompts.QueryPromptGroups(ctx, repository.PromptFilter{
 			ProjectID: projectID,
 			Service:   svcFilter,
 			Model:     modelFilter,
@@ -43,7 +43,7 @@ func (s *QueryService) GetPromptDetail(ctx context.Context, projectID int64, fro
 	_, span := tracer.Start(ctx, "query.get_prompt_detail")
 	defer span.End()
 
-	return s.repo.QueryPromptRecords(repository.PromptFilter{
+	return s.prompts.QueryPromptRecords(repository.PromptFilter{
 		ProjectID:    projectID,
 		Service:      svcFilter,
 		Name:         name,

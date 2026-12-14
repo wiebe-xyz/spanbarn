@@ -106,11 +106,11 @@ func (s *QueryService) CompareAttributes(ctx context.Context, q AttributeCompare
 	sample := compareSample(q)
 	span.SetAttributes(attribute.Int64("project_id", q.ProjectID), attribute.Int("sample", sample))
 	selW, baseW := q.setWindow(q.Selection, sample), q.setWindow(q.Baseline, sample)
-	sel, err := s.repo.ScanAttributeSet(ctx, selW)
+	sel, err := s.attrs.ScanAttributeSet(ctx, selW)
 	if err != nil {
 		return nil, err
 	}
-	base, err := s.repo.ScanAttributeSet(ctx, baseW)
+	base, err := s.attrs.ScanAttributeSet(ctx, baseW)
 	if err != nil {
 		return nil, err
 	}

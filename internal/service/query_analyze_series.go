@@ -69,7 +69,7 @@ func (s *QueryService) AnalyzeSeries(ctx context.Context, req AnalyzeRequest) (*
 		return nil, analyzeInvalid("bucket of %ds makes %d buckets, at most %d", size, len(grid), maxSeriesBuckets)
 	}
 
-	table, err := s.repo.Analyze(ctx, q)
+	table, err := s.attrs.Analyze(ctx, q)
 	if err != nil {
 		return nil, err
 	}
@@ -79,7 +79,7 @@ func (s *QueryService) AnalyzeSeries(ctx context.Context, req AnalyzeRequest) (*
 	for i, row := range table.Rows {
 		q.Only[i] = row.Group
 	}
-	res, err := s.repo.Analyze(ctx, q)
+	res, err := s.attrs.Analyze(ctx, q)
 	if err != nil {
 		return nil, err
 	}

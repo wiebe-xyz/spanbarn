@@ -247,7 +247,7 @@ func (s *QueryService) Analyze(ctx context.Context, req AnalyzeRequest) (*Analyz
 	if err != nil {
 		return nil, err
 	}
-	res, err := s.repo.Analyze(ctx, q)
+	res, err := s.attrs.Analyze(ctx, q)
 	if err != nil {
 		return nil, err
 	}

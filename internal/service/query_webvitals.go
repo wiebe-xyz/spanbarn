@@ -57,7 +57,7 @@ func (s *QueryService) GetWebVitals(ctx context.Context, service string, from, t
 }
 
 func (s *QueryService) fetchWebVitals(ctx context.Context, service string, from, to time.Time) ([]WebVitalSummary, error) {
-	rows, err := s.repo.QueryWebVitals(service, from, to)
+	rows, err := s.stats.QueryWebVitals(service, from, to)
 	if err != nil {
 		return nil, err
 	}
@@ -168,7 +168,7 @@ func (s *QueryService) GetWebVitalsTimeseries(ctx context.Context, service, page
 }
 
 func (s *QueryService) fetchWebVitalsTimeseries(ctx context.Context, service, page, metric string, from, to time.Time, interval time.Duration) ([]WebVitalTimeseriesBucket, error) {
-	buckets, err := s.repo.QueryWebVitalsTimeseries(service, page, metric, from, to, int64(interval.Seconds()))
+	buckets, err := s.stats.QueryWebVitalsTimeseries(service, page, metric, from, to, int64(interval.Seconds()))
 	if err != nil {
 		return nil, err
 	}

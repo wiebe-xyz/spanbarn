@@ -111,7 +111,7 @@ func TestServicesAndTimeseriesRollupSourceSelection(t *testing.T) {
 // rollup read to its other source, though Plan alone counts it covered.
 func TestRollupGapReadsTheOtherSource(t *testing.T) {
 	rollups, _ := rollupServices(t)
-	repo := rollups.repo.(*repository.Repository)
+	repo := rollups.rollups.(*repository.Repository)
 	ctx := context.Background()
 	to := rollupBase.Add(2 * time.Hour)
 	if _, err := repo.DB().Exec(`DELETE FROM span_rollups WHERE step_seconds = 300 AND bucket = ?`,

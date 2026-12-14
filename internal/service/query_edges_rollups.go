@@ -15,7 +15,7 @@ import (
 func foldSpanEdges[K comparable](ctx context.Context, s *QueryService, q repository.SpanEdgeScan, key func(repository.SpanEdge) (K, bool)) (map[K]*rollupFold, error) {
 	rate := s.estimator.projectRate(ctx, q.ProjectID)
 	out := map[K]*rollupFold{}
-	err := s.repo.ScanSpanEdges(ctx, q, func(e repository.SpanEdge) error {
+	err := s.rollups.ScanSpanEdges(ctx, q, func(e repository.SpanEdge) error {
 		k, ok := key(e)
 		if !ok {
 			return nil

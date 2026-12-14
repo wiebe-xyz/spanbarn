@@ -32,7 +32,7 @@ func (s *QueryService) ListDatabaseQueries(ctx context.Context, projectID int64,
 			Limit:     spanReadLimit,
 		}
 
-		spans, err := s.repo.QuerySpans(sf)
+		spans, err := s.traces.QuerySpans(sf)
 		if err != nil {
 			return coveredList[DatabaseQuerySummary]{}, err
 		}
@@ -147,7 +147,7 @@ func (s *QueryService) GetDatabaseQuerySpans(ctx context.Context, projectID int6
 		Limit:     1000,
 	}
 
-	spans, err := s.repo.QuerySpans(sf)
+	spans, err := s.traces.QuerySpans(sf)
 	if err != nil {
 		return nil, err
 	}
@@ -237,7 +237,7 @@ func (s *QueryService) callerSpans(spanIDs []string) map[string]repository.Span 
 	if len(spanIDs) == 0 {
 		return callers
 	}
-	parents, err := s.repo.GetSpansBySpanIDs(spanIDs)
+	parents, err := s.traces.GetSpansBySpanIDs(spanIDs)
 	if err != nil {
 		return callers
 	}

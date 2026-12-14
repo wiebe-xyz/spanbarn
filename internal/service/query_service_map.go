@@ -29,7 +29,7 @@ func (s *QueryService) GetServiceMap(ctx context.Context, projectID int64, from,
 			Limit:     spanReadLimit,
 		}
 
-		spans, err := s.repo.QuerySpans(sf)
+		spans, err := s.traces.QuerySpans(sf)
 		if err != nil {
 			return nil, err
 		}
