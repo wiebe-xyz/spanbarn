@@ -12,14 +12,11 @@ import (
 	"time"
 
 	"github.com/wiebe-xyz/spanbarn/internal/aggregation"
-	"github.com/wiebe-xyz/spanbarn/internal/alert"
 	"github.com/wiebe-xyz/spanbarn/internal/api"
 	"github.com/wiebe-xyz/spanbarn/internal/auth"
 	"github.com/wiebe-xyz/spanbarn/internal/config"
 	"github.com/wiebe-xyz/spanbarn/internal/ingest"
 	"github.com/wiebe-xyz/spanbarn/internal/releasemark"
-	"github.com/wiebe-xyz/spanbarn/internal/repository"
-	"github.com/wiebe-xyz/spanbarn/internal/repository/engine"
 	"github.com/wiebe-xyz/spanbarn/internal/retention"
 	"github.com/wiebe-xyz/spanbarn/internal/selfmetrics"
 	"github.com/wiebe-xyz/spanbarn/internal/service"
@@ -65,10 +62,7 @@ type standaloneMode struct {
 	cleanup closers
 	wg      sync.WaitGroup
 
-	store     *engine.Storage
-	repo      *repository.Repository
-	roDB      *engine.DB
-	queryRepo *repository.Repository
+	dataHandles
 
 	eventSpool        *spool.Spool
 	ingestHandler     *ingest.Handler
@@ -91,32 +85,14 @@ type standaloneMode struct {
 	alertCancel     context.CancelFunc
 }
 
-// openDatabases opens the write DB (MaxOpenConns(1), used exclusively by the
-// worker, retention, aggregation and alerts) and the read-only DB used
-// exclusively by the query service for dashboard reads. In WAL mode, readers and
-// the single writer don't block each other.
+// openDatabases opens the write DB and the read-only DB used exclusively by the
+// query service for dashboard reads.
 func (s *standaloneMode) openDatabases() error {
-	store, repo, err := openWriteRepo(s.cfg, s.logger)
+	h, err := openDataHandles(s.cfg, s.logger, &s.cleanup)
 	if err != nil {
 		return err
 	}
-	s.store, s.repo = store, repo
-	s.cleanup.addClose(store)
-
-	if err := applySeedKeys(repo, s.cfg, s.logger); err != nil {
-		return err
-	}
-
-	roDB, queryRepo, err := openQueryRepo(s.cfg)
-	if err != nil {
-		return err
-	}
-	s.roDB, s.queryRepo = roDB, queryRepo
-	s.cleanup.addClose(roDB)
-
-	if s.cfg.AdminUsername != "" && s.cfg.AdminPassword != "" {
-		return bootstrapAdmin(repo, s.cfg, s.logger)
-	}
+	s.dataHandles = h
 	return nil
 }
 
@@ -202,23 +178,10 @@ func (s *standaloneMode) startRetention() {
 	safeGo("release-marks", &s.wg, func() { releaseMarker.Run(retentionCtx) })
 }
 
-// startAlerts starts the alert runner. Alert reads (ListAlerts, QueryAggregates,
-// QueryMetricRollups, every interval) run on the read-only connection so they
-// never contend with the single writer connection; the rare trigger write stays
-// on the writable repo. SLO counting scans spans on the read-only connection;
-// counts and burn state are written on the writable repo.
+// startAlerts starts the alert runner.
 func (s *standaloneMode) startAlerts() {
 	s.ratioLookup = tracebuffer.NewCachedRatioLookup(s.queryRepo, time.Minute)
-	notifier := alert.NewDefaultNotifier(alert.NotifierConfig{}, s.logger)
-	eval := alert.NewEvaluator(s.queryRepo, notifier, s.logger, s.ratioLookup)
-	eval.SetTriggerWriter(s.repo)
-	eval.SetAggregateInterval(parseAggregationInterval(s.cfg.AggregationInterval))
-	runner := alert.NewRunner(eval, s.queryRepo, time.Minute, s.logger)
-	runner.SetSLOEvaluator(alert.NewSLOEvaluator(s.queryRepo, s.repo, notifier, s.logger, s.ratioLookup))
-	var alertCtx context.Context
-	alertCtx, s.alertCancel = context.WithCancel(s.ctx)
-	s.cleanup.add(s.alertCancel)
-	safeGo("alert-runner", &s.wg, func() { runner.Run(alertCtx) })
+	s.alertCancel = startAlertRunner(s.ctx, &s.wg, &s.cleanup, s.cfg, s.logger, s.dataHandles, s.ratioLookup)
 }
 
 // wireAPI builds the query service, the trace buffer and the API server.
