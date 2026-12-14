@@ -1,20 +1,11 @@
 import { useState, useEffect, useCallback, type ReactElement, type FormEvent } from 'react'
-import { Bell, Plus, Trash2, Pencil, X, Check } from 'lucide-react'
+import { Bell, Plus } from 'lucide-react'
 import { api } from '../api/client'
 import type { Alert } from '../api/types'
-import { ServiceSelect } from '../components/ServiceSelect'
+import { AlertFormModal } from '../components/alerts/AlertFormModal'
+import { AlertRow } from '../components/alerts/AlertRow'
 import { useTimeRange } from '../contexts/useTimeRange'
-import { alertToForm, emptyForm, validateAlertForm, alertPayload, type AlertFormState, type AlertType } from '../utils/alertForm'
-import { ALERT_KINDS, ALERT_KIND_ORDER } from '../utils/alertKinds'
-
-function relativeTime(iso: string) {
-  const diff = Date.now() - new Date(iso).getTime()
-  const m = Math.floor(diff / 60000)
-  if (m < 60) return `${m}m ago`
-  const h = Math.floor(m / 60)
-  if (h < 24) return `${h}h ago`
-  return `${Math.floor(h / 24)}d ago`
-}
+import { alertToForm, emptyForm, validateAlertForm, alertPayload, type AlertFormState } from '../utils/alertForm'
 
 export function AlertsPage(): ReactElement {
   const { range } = useTimeRange()
@@ -111,27 +102,6 @@ export function AlertsPage(): ReactElement {
     }
   }
 
-  const formKind = ALERT_KINDS[form.type]
-
-  const inputStyle: React.CSSProperties = {
-    width: '100%',
-    padding: '0.5rem 0.75rem',
-    background: 'var(--surface)',
-    border: '1px solid var(--border)',
-    borderRadius: '0.5rem',
-    color: 'var(--text)',
-    fontSize: '0.875rem',
-    boxSizing: 'border-box',
-  }
-
-  const labelStyle: React.CSSProperties = {
-    display: 'block',
-    fontSize: '0.75rem',
-    color: 'var(--text-muted)',
-    marginBottom: '0.25rem',
-    fontWeight: 500,
-  }
-
   return (
     <div>
       {/* Header */}
@@ -190,320 +160,32 @@ export function AlertsPage(): ReactElement {
                 </tr>
               </thead>
               <tbody>
-                {alerts.map((a) => {
-                  const kind = ALERT_KINDS[a.type]
-                  const badge = kind.badge
-                  return (
-                    <tr key={a.id}>
-                      <td>
-                        {kind.scope === 'metric' ? (
-                          <span style={{ fontWeight: 600, fontFamily: 'monospace', fontSize: '0.8125rem' }}>{a.metricName}</span>
-                        ) : (
-                          <>
-                            <span style={{ fontWeight: 600 }}>{a.service}</span>
-                            {a.operation && (
-                              <span style={{ color: 'var(--text-muted)', fontSize: '0.8125rem' }}>
-                                {' '}/ {a.operation}
-                              </span>
-                            )}
-                          </>
-                        )}
-                      </td>
-                      <td>
-                        <span
-                          style={{
-                            display: 'inline-block',
-                            padding: '0.125rem 0.5rem',
-                            borderRadius: '1rem',
-                            fontSize: '0.6875rem',
-                            fontWeight: 700,
-                            background: badge.bg,
-                            color: badge.color,
-                          }}
-                        >
-                          {badge.label}
-                        </span>
-                      </td>
-                      <td className="mono" style={{ fontSize: '0.8125rem' }}>
-                        {kind.condition(a)}
-                        <span style={{ color: 'var(--text-muted)', fontSize: '0.75rem', marginLeft: '0.375rem' }}>
-                          {kind.duration(a)}
-                        </span>
-                      </td>
-                      <td style={{ fontSize: '0.8125rem', color: 'var(--text-muted)' }}>
-                        {a.webhookUrl && <span title={a.webhookUrl}>webhook</span>}
-                        {a.webhookUrl && a.email && <span style={{ margin: '0 0.25rem' }}>·</span>}
-                        {a.email && <span>{a.email}</span>}
-                        {!a.webhookUrl && !a.email && <span style={{ opacity: 0.5 }}>—</span>}
-                      </td>
-                      <td style={{ fontSize: '0.8125rem', color: 'var(--text-muted)' }}>
-                        {a.lastTriggeredAt ? relativeTime(a.lastTriggeredAt) : '—'}
-                      </td>
-                      <td>
-                        <button
-                          onClick={() => handleToggleEnabled(a)}
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '0.25rem',
-                            padding: '0.125rem 0.625rem',
-                            borderRadius: '1rem',
-                            fontSize: '0.6875rem',
-                            fontWeight: 600,
-                            border: 'none',
-                            cursor: 'pointer',
-                            background: a.enabled ? 'rgba(34,197,94,0.15)' : 'rgba(148,163,184,0.15)',
-                            color: a.enabled ? '#22c55e' : '#94a3b8',
-                          }}
-                          title={a.enabled ? 'Click to disable' : 'Click to enable'}
-                        >
-                          {a.enabled ? <><Check size={10} /> Active</> : 'Paused'}
-                        </button>
-                      </td>
-                      <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
-                        <button
-                          className="btn"
-                          style={{ padding: '0.25rem 0.5rem', marginRight: '0.25rem' }}
-                          onClick={() => openEdit(a)}
-                          title="Edit"
-                        >
-                          <Pencil size={13} />
-                        </button>
-                        <button
-                          className="btn"
-                          style={{ padding: '0.25rem 0.5rem', color: '#ef4444' }}
-                          onClick={() => handleDelete(a.id)}
-                          title="Delete"
-                        >
-                          <Trash2 size={13} />
-                        </button>
-                      </td>
-                    </tr>
-                  )
-                })}
+                {alerts.map((a) => (
+                  <AlertRow
+                    key={a.id}
+                    alert={a}
+                    onToggleEnabled={handleToggleEnabled}
+                    onEdit={openEdit}
+                    onDelete={handleDelete}
+                  />
+                ))}
               </tbody>
             </table>
           </div>
         </div>
       )}
 
-      {/* Create / edit form modal */}
       {showForm && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            background: 'rgba(0,0,0,0.6)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 100,
-            padding: '1rem',
-          }}
-          onClick={(e) => { if (e.target === e.currentTarget) closeForm() }}
-        >
-          <div
-            className="card"
-            style={{ width: '100%', maxWidth: 520, maxHeight: '90vh', overflowY: 'auto' }}
-          >
-            {/* Modal header */}
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                marginBottom: '1.25rem',
-              }}
-            >
-              <h3 style={{ fontSize: '1rem', fontWeight: 700 }}>
-                {editId !== null ? 'Edit alert' : 'New alert'}
-              </h3>
-              <button className="btn" style={{ padding: '0.25rem' }} onClick={closeForm}>
-                <X size={16} />
-              </button>
-            </div>
-
-            <form onSubmit={(e) => { void handleSubmit(e) }}>
-              <div style={{ display: 'grid', gap: '1rem' }}>
-                {/* Alert type selector first — it switches the rest of the form. */}
-                <div>
-                  <label style={labelStyle}>Alert type *</label>
-                  <select
-                    style={{ ...inputStyle, appearance: 'auto' }}
-                    value={form.type}
-                    onChange={(e) => setForm((f) => ({ ...f, type: e.target.value as AlertType }))}
-                  >
-                    {ALERT_KIND_ORDER.map((type) => (
-                      <option key={type} value={type}>{ALERT_KINDS[type].optionLabel}</option>
-                    ))}
-                  </select>
-                </div>
-
-                {formKind.scope === 'metric' ? (
-                  <>
-                    {/* Metric name + aggregation */}
-                    <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '0.75rem' }}>
-                      <div>
-                        <label style={labelStyle}>Metric name *</label>
-                        <input
-                          style={inputStyle}
-                          placeholder="e.g. http.server.active_requests"
-                          value={form.metricName}
-                          onChange={(e) => setForm((f) => ({ ...f, metricName: e.target.value }))}
-                        />
-                      </div>
-                      <div>
-                        <label style={labelStyle}>Aggregation</label>
-                        <select
-                          style={{ ...inputStyle, appearance: 'auto' }}
-                          value={form.metricAgg}
-                          onChange={(e) => setForm((f) => ({ ...f, metricAgg: e.target.value }))}
-                        >
-                          <option value="avg">Average</option>
-                          <option value="last">Last value</option>
-                          <option value="p95">p95 (histograms)</option>
-                          <option value="rate">Rate /s (counters)</option>
-                        </select>
-                      </div>
-                    </div>
-                    {/* Label filters */}
-                    <div>
-                      <label style={labelStyle}>Label filters (optional)</label>
-                      <input
-                        style={inputStyle}
-                        placeholder="e.g. service.name=api, route=/checkout"
-                        value={form.labelFilters}
-                        onChange={(e) => setForm((f) => ({ ...f, labelFilters: e.target.value }))}
-                      />
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    {/* Service */}
-                    <div>
-                      <label style={labelStyle}>Service *</label>
-                      <ServiceSelect
-                        value={form.service}
-                        onChange={(v) => setForm((f) => ({ ...f, service: v }))}
-                        range={range}
-                      />
-                    </div>
-
-                    {/* Operation */}
-                    <div>
-                      <label style={labelStyle}>Operation (optional)</label>
-                      <input
-                        style={inputStyle}
-                        placeholder="e.g. GET /api/users — leave blank for all operations"
-                        value={form.operation}
-                        onChange={(e) => setForm((f) => ({ ...f, operation: e.target.value }))}
-                      />
-                    </div>
-                  </>
-                )}
-
-                {/* Threshold */}
-                <div>
-                  <label style={labelStyle}>{formKind.thresholdLabel} *</label>
-                  <input
-                    style={inputStyle}
-                    type="number"
-                    min="0"
-                    step={formKind.thresholdStep}
-                    placeholder={formKind.thresholdPlaceholder}
-                    value={form.threshold}
-                    onChange={(e) => setForm((f) => ({ ...f, threshold: e.target.value }))}
-                    required
-                  />
-                </div>
-
-                {/* Windows */}
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
-                  {formKind.window === 'for' ? (
-                    <div>
-                      <label style={labelStyle} htmlFor="alert-for-minutes">For (min)</label>
-                      <input
-                        id="alert-for-minutes"
-                        style={inputStyle}
-                        type="number"
-                        min="0"
-                        max="1440"
-                        value={form.forMinutes}
-                        onChange={(e) => setForm((f) => ({ ...f, forMinutes: e.target.value }))}
-                      />
-                    </div>
-                  ) : (
-                    <div>
-                      <label style={labelStyle}>Comparison window (min)</label>
-                      <input
-                        style={inputStyle}
-                        type="number"
-                        min="1"
-                        value={form.comparisonWindow}
-                        onChange={(e) => setForm((f) => ({ ...f, comparisonWindow: e.target.value }))}
-                      />
-                    </div>
-                  )}
-                  <div>
-                    <label style={labelStyle}>Cooldown (min)</label>
-                    <input
-                      style={inputStyle}
-                      type="number"
-                      min="1"
-                      value={form.cooldownMinutes}
-                      onChange={(e) => setForm((f) => ({ ...f, cooldownMinutes: e.target.value }))}
-                    />
-                  </div>
-                </div>
-
-                {/* Notifications */}
-                <div>
-                  <label style={labelStyle}>Webhook URL</label>
-                  <input
-                    style={inputStyle}
-                    type="url"
-                    placeholder="https://hooks.example.com/..."
-                    value={form.webhookUrl}
-                    onChange={(e) => setForm((f) => ({ ...f, webhookUrl: e.target.value }))}
-                  />
-                </div>
-                <div>
-                  <label style={labelStyle}>Email</label>
-                  <input
-                    style={inputStyle}
-                    type="email"
-                    placeholder="ops@example.com"
-                    value={form.email}
-                    onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))}
-                  />
-                </div>
-
-                {/* Enabled toggle */}
-                <label
-                  style={{ display: 'flex', alignItems: 'center', gap: '0.625rem', cursor: 'pointer', fontSize: '0.875rem' }}
-                >
-                  <input
-                    type="checkbox"
-                    checked={form.enabled}
-                    onChange={(e) => setForm((f) => ({ ...f, enabled: e.target.checked }))}
-                  />
-                  Enable alert immediately
-                </label>
-              </div>
-
-              {error && (
-                <p style={{ color: '#f87171', fontSize: '0.875rem', marginTop: '0.75rem' }}>{error}</p>
-              )}
-
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1.25rem' }}>
-                <button type="button" className="btn" onClick={closeForm}>Cancel</button>
-                <button type="submit" className="btn btn-primary" disabled={saving}>
-                  {saving ? 'Saving…' : editId !== null ? 'Save changes' : 'Create alert'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+        <AlertFormModal
+          editing={editId !== null}
+          form={form}
+          setForm={setForm}
+          error={error}
+          saving={saving}
+          range={range}
+          onSubmit={handleSubmit}
+          onClose={closeForm}
+        />
       )}
     </div>
   )
