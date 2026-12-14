@@ -90,6 +90,22 @@ describe('DependenciesPage', () => {
     expect(screen.getByText('aws')).toBeDefined()
   })
 
+  it('labels the table mixed when the rows come from different stores', async () => {
+    mockedGetDependencies.mockResolvedValueOnce({
+      items: [{ ...mockDependencies[0], source: 'spans' }, { ...mockDependencies[1], source: 'rollups' }],
+    })
+    renderPage()
+    await waitFor(() => expect(screen.getByText('PostgreSQL')).toBeDefined())
+    expect(screen.getByTestId('source-label')).toHaveTextContent('mixed sources')
+  })
+
+  it('labels no source when the dependency list is empty', async () => {
+    mockedGetDependencies.mockResolvedValueOnce({ items: [] })
+    renderPage()
+    await waitFor(() => expect(mockedGetDependencies).toHaveBeenCalled())
+    expect(screen.queryByTestId('source-label')).toBeNull()
+  })
+
   it('sorts by column when header is clicked', async () => {
     mockedGetDependencies.mockResolvedValueOnce({ items: mockDependencies })
 

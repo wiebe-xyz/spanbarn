@@ -9,6 +9,7 @@ import { AutoRefresh } from '../components/AutoRefresh'
 import { formatDuration, formatErrorRate, errorRateColor, formatCount } from '../utils/format'
 import { useTimeRange } from '../contexts/useTimeRange'
 import { SourceLabel } from '../components/SourceLabel'
+import { sourceOf } from '../utils/dataSource'
 import { useRangeQuery } from '../utils/useRangeQuery'
 import { kindToParam } from '../utils/spanKind'
 import { useSortableRows } from '../utils/useSortableRows'
@@ -194,7 +195,7 @@ export function ServicesPage(): ReactElement {
               <th style={{ cursor: 'pointer' }} onClick={() => handleSort('service')}>Service{sortIcon('service')}</th>
               <th style={{ textAlign: 'right', cursor: 'pointer' }} onClick={() => handleSort('throughput')}>Throughput{sortIcon('throughput')}</th>
               <th style={{ textAlign: 'right', cursor: 'pointer' }} onClick={() => handleSort('spanCount')}>
-                Requests{sortIcon('spanCount')} <SourceLabel source={services[0]?.source} />
+                Requests{sortIcon('spanCount')} <SourceLabel source={sourceOf(services)} />
               </th>
               <th style={{ textAlign: 'right', cursor: 'pointer' }} onClick={() => handleSort('errorRate')}>Error Rate{sortIcon('errorRate')}</th>
               <th style={{ textAlign: 'right', cursor: 'pointer' }} onClick={() => handleSort('apdex')}>Apdex{sortIcon('apdex')}</th>

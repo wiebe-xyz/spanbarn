@@ -1,6 +1,7 @@
 import type { ReactElement } from 'react'
 import type { TraceGroupSummary } from '../../api/types'
 import { SourceLabel } from '../../components/SourceLabel'
+import { sourceOf } from '../../utils/dataSource'
 import { durationColor, formatDuration } from '../../traces/spanTree'
 import { ExcludeButton } from './ExcludeButton'
 import { tdStyle, thStyle } from './tracesStyles'
@@ -22,7 +23,7 @@ export function GroupsTable({ groups, loading, onOpen, onExclude }: Props): Reac
             <th style={thStyle}>Operation</th>
             <th style={thStyle}>Service</th>
             <th style={thStyle}>
-              Count <SourceLabel source={groups[0]?.source} />
+              Count <SourceLabel source={sourceOf(groups)} />
             </th>
             <th style={thStyle}>Errors</th>
             <th style={thStyle}>Error Rate</th>
