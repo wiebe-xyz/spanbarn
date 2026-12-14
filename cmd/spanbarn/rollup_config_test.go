@@ -124,7 +124,13 @@ func TestLoadDefaultsReachTheRetentionWorker(t *testing.T) {
 		}
 	}
 
-	got := reflect.ValueOf(retentionConfigFrom(config.Load()))
+	loaded := retentionConfigFrom(config.Load())
+	// A zero fallback is skipped below, which would let Load default the monthly
+	// tier to a finite window unnoticed. Zero keeps it indefinitely, on purpose.
+	if loaded.MonthlyRollupDays != 0 {
+		t.Errorf("config.Load defaults the monthly rollup tier to %d days, want 0 (keep indefinitely)", loaded.MonthlyRollupDays)
+	}
+	got := reflect.ValueOf(loaded)
 	want := reflect.ValueOf(retention.DefaultConfig())
 	for i := 0; i < want.NumField(); i++ {
 		name := want.Type().Field(i).Name

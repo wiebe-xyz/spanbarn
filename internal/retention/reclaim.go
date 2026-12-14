@@ -89,9 +89,9 @@ func reclaimTarget(cfg Config) float64 {
 // startWindowMinutes is the window the emergency loop starts halving from.
 func startWindowMinutes(cfg Config) int {
 	if cfg.InterestingRetentionHours <= 0 {
-		return 48 * 60
+		cfg.InterestingRetentionHours = winInteresting.def
 	}
-	return cfg.InterestingRetentionHours * 60
+	return int(winInteresting.span(cfg) / time.Minute)
 }
 
 // releaseBallast hands the reserve back to the filesystem so the DELETEs below
@@ -189,14 +189,14 @@ func (w *RetentionWorker) evictOlderThan(ctx context.Context, cfg Config, cutoff
 		total += n
 	}
 
-	errorLogCutoff := time.Now().UTC().Add(-time.Duration(cfg.ErrorLogRetentionDays) * 24 * time.Hour)
+	errorLogCutoff := winErrorLogs.cutoff(time.Now().UTC(), cfg)
 	if n, err := w.phases.signals.DeleteLogsOlderThan(ctx, cutoff, errorLogCutoff); err != nil {
 		return total, err
 	} else {
 		total += n
 	}
 
-	errorCutoff := time.Now().UTC().Add(-time.Duration(cfg.ErrorRetentionDays) * 24 * time.Hour)
+	errorCutoff := winErrors.cutoff(time.Now().UTC(), cfg)
 	if n, err := w.phases.spans.DeleteTraceSummariesOlderThan(ctx, cutoff, errorCutoff); err != nil {
 		return total, err
 	} else {

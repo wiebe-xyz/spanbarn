@@ -41,7 +41,7 @@ func (w *RetentionWorker) retireShardsForReclaim(ctx context.Context, cfg Config
 		return used, 0
 	}
 	now := time.Now().UTC()
-	errorLogCutoff := now.Add(-time.Duration(cfg.ErrorLogRetentionDays) * 24 * time.Hour)
+	errorLogCutoff := winErrorLogs.cutoff(now, cfg)
 	for used-float64(pending)/float64(space.VolumeBytes) > target {
 		freed, ok, err := r.RetireOldestShard(ctx, now, errorLogCutoff)
 		if err != nil {
