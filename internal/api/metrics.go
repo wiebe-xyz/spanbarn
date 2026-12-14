@@ -16,10 +16,13 @@ import (
 type Metrics struct {
 	SpansIngested  prometheus.Counter
 	OrphanedIngest *prometheus.CounterVec
-	HTTPRequests   *prometheus.CounterVec
-	HTTPDuration   *prometheus.HistogramVec
-	registry       *prometheus.Registry
-	metricsHandler http.Handler
+	// GRPCBareAuthorization counts accepted gRPC calls whose authorization
+	// metadata carried the key with no "Bearer " prefix.
+	GRPCBareAuthorization prometheus.Counter
+	HTTPRequests          *prometheus.CounterVec
+	HTTPDuration          *prometheus.HistogramVec
+	registry              *prometheus.Registry
+	metricsHandler        http.Handler
 }
 
 // NewMetrics creates and registers Prometheus metrics.
@@ -40,6 +43,10 @@ func NewMetrics() *Metrics {
 			Name: "orphaned_ingest_total",
 			Help: "Telemetry accepted on the global/admin key and stamped project 0, making it invisible in every per-project view. Non-zero means a client is authenticating with the wrong key (or, on a single-tenant install, that project 0 is simply in use).",
 		}, []string{"signal"}),
+		GRPCBareAuthorization: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "grpc_bare_authorization_total",
+			Help: "Accepted gRPC calls that sent the API key as a bare authorization value, without the Bearer prefix. HTTP refuses that form; gRPC still accepts it until no client relies on it.",
+		}),
 		HTTPRequests: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "http_requests_total",
 			Help: "Total number of HTTP requests by route, method, and status.",
@@ -54,6 +61,7 @@ func NewMetrics() *Metrics {
 
 	reg.MustRegister(m.SpansIngested)
 	reg.MustRegister(m.OrphanedIngest)
+	reg.MustRegister(m.GRPCBareAuthorization)
 	reg.MustRegister(m.HTTPRequests)
 	reg.MustRegister(m.HTTPDuration)
 

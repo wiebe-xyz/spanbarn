@@ -154,7 +154,7 @@ func grpcAuthInterceptor(s *Server) grpc.UnaryServerInterceptor {
 			return nil, status.Error(codes.Unauthenticated, "missing metadata")
 		}
 
-		key := extractGRPCKey(md)
+		key, bare := extractGRPCKey(md)
 		refuse := func(msg string) error {
 			first := func(name string) string { return strings.Join(md.Get(name), " ") }
 			s.rejectedAuth.reject(key, newRejectedRequest(first("user-agent"), info.FullMethod, first("origin"), first("referer")))
@@ -169,6 +169,9 @@ func grpcAuthInterceptor(s *Server) grpc.UnaryServerInterceptor {
 			return nil, grpcKeyError(err, refuse)
 		}
 		ctx = withIdentity(ctx, ident)
+		if bare {
+			s.noteBareGRPCAuth(ident, info.FullMethod, strings.Join(md.Get("user-agent"), " "), peerHost(ctx))
+		}
 		s.keyUse.use(ident, newKeyUseRequest(strings.Join(md.Get("user-agent"), " "), peerHost(ctx), info.FullMethod, strings.Join(md.Get("origin"), " "), strings.Join(md.Get("referer"), " ")))
 
 		return handler(ctx, req)

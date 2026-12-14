@@ -86,13 +86,16 @@ func grpcKeyError(err error, refuse func(msg string) error) error {
 }
 
 // extractGRPCKey reads the API key from x-spanbarn-api-key metadata or
-// Authorization: Bearer <key> metadata, whichever is present first.
-func extractGRPCKey(md metadata.MD) string {
+// Authorization: Bearer <key> metadata, whichever is present first. bare is
+// true when the key came from an authorization value without the "Bearer "
+// prefix, which gRPC still accepts and HTTP does not (see noteBareGRPCAuth).
+func extractGRPCKey(md metadata.MD) (key string, bare bool) {
 	if vals := md.Get("x-spanbarn-api-key"); len(vals) > 0 && vals[0] != "" {
-		return vals[0]
+		return vals[0], false
 	}
 	if vals := md.Get("authorization"); len(vals) > 0 {
-		return strings.TrimPrefix(vals[0], "Bearer ")
+		key, hadPrefix := strings.CutPrefix(vals[0], "Bearer ")
+		return key, !hadPrefix && key != ""
 	}
-	return ""
+	return "", false
 }
