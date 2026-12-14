@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/wiebe-xyz/spanbarn/internal/model"
@@ -106,35 +105,10 @@ func (r *Repository) QueryLogs(ctx context.Context, f LogFilter) ([]LogRow, int,
 	ctx, cancel := context.WithTimeout(ctx, r.queryTimeout)
 	defer cancel()
 
-	where := []string{"project_id = ?", "ingested_at >= ?", "ingested_at <= ?"}
-	args := []any{f.ProjectID, f.From, f.To}
-
-	if f.TraceID != "" {
-		where = append(where, "trace_id = ?")
-		args = append(args, f.TraceID)
-	}
-	if f.SpanID != "" {
-		where = append(where, "span_id = ?")
-		args = append(args, f.SpanID)
-	}
-	if f.MinSeverity > 0 {
-		where = append(where, "severity_number >= ?")
-		args = append(args, f.MinSeverity)
-	}
-	if f.Service != "" {
-		where = append(where, `JSON_EXTRACT(attributes, '$."service.name"') = ?`)
-		args = append(args, f.Service)
-	}
-	if f.Search != "" {
-		where = append(where, "body LIKE ?")
-		args = append(args, "%"+f.Search+"%")
-	}
-
-	where, args, err := appendAttrFilters(where, args, f.Attributes)
+	cond, args, err := logWhere(f)
 	if err != nil {
 		return nil, 0, err
 	}
-	cond := strings.Join(where, " AND ")
 	order := "DESC"
 	if f.Ascending {
 		order = "ASC"
@@ -194,27 +168,10 @@ func (r *Repository) LogHistogram(ctx context.Context, f LogFilter, bucketSecs i
 	ctx, cancel := context.WithTimeout(ctx, r.queryTimeout)
 	defer cancel()
 
-	where := []string{"project_id = ?", "ingested_at >= ?", "ingested_at <= ?"}
-	args := []any{f.ProjectID, f.From, f.To}
-
-	if f.TraceID != "" {
-		where = append(where, "trace_id = ?")
-		args = append(args, f.TraceID)
+	cond, args, err := logWhere(f)
+	if err != nil {
+		return nil, err
 	}
-	if f.MinSeverity > 0 {
-		where = append(where, "severity_number >= ?")
-		args = append(args, f.MinSeverity)
-	}
-	if f.Service != "" {
-		where = append(where, `JSON_EXTRACT(attributes, '$."service.name"') = ?`)
-		args = append(args, f.Service)
-	}
-	if f.Search != "" {
-		where = append(where, "body LIKE ?")
-		args = append(args, "%"+f.Search+"%")
-	}
-
-	cond := strings.Join(where, " AND ")
 	// Prepend bucketSecs twice: once for the division, once for the multiply.
 	qargs := append([]any{bucketSecs, bucketSecs}, args...)
 

@@ -24,6 +24,14 @@ describe('logsApi URLs', () => {
     expect(url().searchParams.has('order')).toBe(false)
   })
 
+  it('getLogsHistogram sends the trace, span and label filters the list sends', async () => {
+    await logsApi.getLogsHistogram({ from: 'a', to: 'b', traceId: 't', spanId: 's', labels: { pod: 'p1' } } as never)
+    const u = url()
+    expect(u.searchParams.get('trace_id')).toBe('t')
+    expect(u.searchParams.get('span_id')).toBe('s')
+    expect(u.searchParams.get('label[pod]')).toBe('p1')
+  })
+
   it('getLogsHistogram sends only the filter fields', async () => {
     await logsApi.getLogsHistogram({ from: 'a', to: 'b', service: 's', search: 'x' } as never)
     const u = url()
