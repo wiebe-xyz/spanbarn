@@ -64,7 +64,7 @@ func (s *QueryService) SpanLedger(ctx context.Context, projectID int64, from, to
 	_, span := tracer.Start(ctx, "query.span_ledger")
 	defer span.End()
 
-	rows, err := s.repo.ListSpanLedger(ctx, projectID, from, to)
+	rows, err := s.stats.ListSpanLedger(ctx, projectID, from, to)
 	if err != nil {
 		return nil, err
 	}

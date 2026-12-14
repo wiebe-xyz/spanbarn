@@ -37,7 +37,7 @@ func (s *QueryService) ListServiceVersions(ctx context.Context, projectID int64,
 		return cached, nil
 	}
 
-	stats, err := s.repo.QueryVersionStatsFromSpans(projectID, service, from, to)
+	stats, err := s.stats.QueryVersionStatsFromSpans(projectID, service, from, to)
 	if err != nil {
 		return nil, err
 	}

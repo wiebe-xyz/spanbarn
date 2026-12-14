@@ -91,7 +91,7 @@ func (q TraceHealthQuery) window() (repository.HealthWindow, error) {
 // ListOrphanSpans groups the spans whose parent_span_id has no matching span in
 // the same trace.
 func (s *QueryService) ListOrphanSpans(ctx context.Context, q TraceHealthQuery) ([]OrphanSpanGroup, error) {
-	return healthView(ctx, q, "orphan_spans", s.repo.QueryOrphanSpanGroups,
+	return healthView(ctx, q, "orphan_spans", s.health.QueryOrphanSpanGroups,
 		func(r repository.OrphanSpanGroup) OrphanSpanGroup { return OrphanSpanGroup(r) })
 }
 
@@ -121,14 +121,14 @@ func healthView[R, O any](ctx context.Context, q TraceHealthQuery, name string,
 // ListSingleSpanTraces groups the traces that have exactly one span by that
 // span's name.
 func (s *QueryService) ListSingleSpanTraces(ctx context.Context, q TraceHealthQuery) ([]SingleSpanTraceGroup, error) {
-	return healthView(ctx, q, "single_span_traces", s.repo.QuerySingleSpanTraceGroups,
+	return healthView(ctx, q, "single_span_traces", s.health.QuerySingleSpanTraceGroups,
 		func(r repository.SingleSpanTraceGroup) SingleSpanTraceGroup { return SingleSpanTraceGroup(r) })
 }
 
 // ListSpanNames returns the count and root_count of each span name, so entry
 // points separate from internal helpers.
 func (s *QueryService) ListSpanNames(ctx context.Context, q TraceHealthQuery) ([]SpanNameSummary, error) {
-	return healthView(ctx, q, "span_names", s.repo.QuerySpanNameSummary,
+	return healthView(ctx, q, "span_names", s.health.QuerySpanNameSummary,
 		func(r repository.SpanNameSummary) SpanNameSummary { return SpanNameSummary(r) })
 }
 
@@ -144,7 +144,7 @@ func (s *QueryService) ListRootlessTraces(ctx context.Context, q TraceHealthQuer
 	span.SetAttributes(attribute.Int64("project_id", q.ProjectID))
 	defer span.End()
 
-	total, err := s.repo.RootlessTraceCount(ctx, w)
+	total, err := s.health.RootlessTraceCount(ctx, w)
 	if err != nil {
 		return nil, err
 	}

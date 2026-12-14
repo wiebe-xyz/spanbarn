@@ -54,7 +54,7 @@ func (f *rollupFold) errorRate() float64 {
 func foldSpanRollups[K comparable](ctx context.Context, s *QueryService, projectID int64, q repository.SpanRollupScan, key func(repository.SpanRollup) K) (map[K]*rollupFold, error) {
 	rates := s.estimator.opRates(ctx, projectID)
 	out := map[K]*rollupFold{}
-	err := s.repo.ScanSpanRollups(ctx, q, func(r repository.SpanRollup) error {
+	err := s.rollups.ScanSpanRollups(ctx, q, func(r repository.SpanRollup) error {
 		k := key(r)
 		f := out[k]
 		if f == nil {

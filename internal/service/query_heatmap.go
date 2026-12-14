@@ -44,7 +44,7 @@ func (s *QueryService) Heatmap(ctx context.Context, q HeatmapQuery) (*HeatmapRes
 		DurationBuckets: clampDefault(q.DurationBuckets, defaultHeatmapDurationBuckets, hardHeatmapDurationBuckets),
 	}
 	span.SetAttributes(attribute.Int64("project_id", q.ProjectID), attribute.Int("max_spans", w.MaxSpans))
-	scan, err := s.repo.ScanHeatmap(ctx, w)
+	scan, err := s.attrs.ScanHeatmap(ctx, w)
 	if err != nil {
 		return nil, err
 	}

@@ -34,7 +34,7 @@ func (s *QueryService) ListDependencies(ctx context.Context, projectID int64, fr
 			Limit:     spanReadLimit,
 		}
 
-		spans, err := s.repo.QuerySpans(sf)
+		spans, err := s.traces.QuerySpans(sf)
 		if err != nil {
 			return coveredList[DependencySummary]{}, err
 		}
@@ -133,7 +133,7 @@ func (s *QueryService) GetDependencyTraces(ctx context.Context, projectID int64,
 		Limit:     10000,
 	}
 
-	spans, err := s.repo.QuerySpans(sf)
+	spans, err := s.traces.QuerySpans(sf)
 	if err != nil {
 		return nil, err
 	}
@@ -142,7 +142,7 @@ func (s *QueryService) GetDependencyTraces(ctx context.Context, projectID int64,
 
 	result := make([]TraceSummary, 0, len(traceIDs))
 	for _, tid := range traceIDs {
-		traceSpans, err := s.repo.GetTraceByID(tid)
+		traceSpans, err := s.traces.GetTraceByID(tid)
 		if err != nil || len(traceSpans) == 0 {
 			continue
 		}

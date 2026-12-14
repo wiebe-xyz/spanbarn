@@ -42,7 +42,7 @@ func (s *QueryService) SearchTraces(ctx context.Context, filter TraceSearchFilte
 	sf.Limit = limit
 	sf.Offset = filter.Offset
 
-	rows, err := s.repo.SearchTraceSummaries(sf, filter.MinSpans)
+	rows, err := s.traces.SearchTraceSummaries(sf, filter.MinSpans)
 	if err != nil {
 		return nil, err
 	}
@@ -156,7 +156,7 @@ func sortTraceGroups(out []TraceGroupSummary) {
 // error is in a child span (a failed client call under an ok page load), and
 // the raw span table holds only the interesting window.
 func (s *QueryService) listErrorTraceGroups(ctx context.Context, sf repository.SpanFilter) ([]TraceGroupSummary, error) {
-	groups, err := s.repo.QueryErrorTraceGroups(ctx, sf)
+	groups, err := s.traces.QueryErrorTraceGroups(ctx, sf)
 	if err != nil {
 		return nil, err
 	}
@@ -190,13 +190,13 @@ func (s *QueryService) GetTrace(ctx context.Context, traceID string, projectID i
 	span.SetAttributes(attribute.String("trace_id", traceID))
 	defer span.End()
 
-	read, err := s.repo.ReadTrace(ctx, traceID, projectID, MaxTraceDetailSpans, maxTraceDetailBytes)
+	read, err := s.traces.ReadTrace(ctx, traceID, projectID, MaxTraceDetailSpans, maxTraceDetailBytes)
 	if err != nil {
 		return nil, err
 	}
 	spans := read.Spans
 
-	errorSpans, err := s.repo.QueryErrorSamples(repository.SpanFilter{
+	errorSpans, err := s.traces.QueryErrorSamples(repository.SpanFilter{
 		TraceID: traceID,
 		Limit:   1000,
 	})
@@ -295,7 +295,7 @@ func (s *QueryService) withSavedExclusions(filter TraceSearchFilter) []string {
 	if filter.ProjectID == 0 {
 		return excluded
 	}
-	saved, err := s.repo.ExcludedOperations(filter.ProjectID)
+	saved, err := s.traces.ExcludedOperations(filter.ProjectID)
 	if err != nil {
 		s.logger.Error("load saved trace exclusions failed, searching without them",
 			"project_id", filter.ProjectID, "error", err)

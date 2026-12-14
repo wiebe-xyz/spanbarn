@@ -154,7 +154,7 @@ func (s *QueryService) DiscoverAttributes(ctx context.Context, q AttributeQuery)
 	span.SetAttributes(attribute.Int64("project_id", q.ProjectID), attribute.Int("sample", w.Sample))
 	defer span.End()
 
-	scan, err := s.repo.ScanAttributes(ctx, w)
+	scan, err := s.attrs.ScanAttributes(ctx, w)
 	if err != nil {
 		return nil, err
 	}

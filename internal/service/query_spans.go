@@ -60,7 +60,7 @@ func (s *QueryService) SearchSpans(ctx context.Context, f SpanSearchFilter) ([]S
 	if limit > maxSpanSearchLimit {
 		limit = maxSpanSearchLimit
 	}
-	rows, err := s.repo.QuerySpans(repository.SpanFilter{
+	rows, err := s.traces.QuerySpans(repository.SpanFilter{
 		ProjectID: f.ProjectID,
 		Expr:      f.Expr,
 		From:      f.From,

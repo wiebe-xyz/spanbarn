@@ -60,13 +60,13 @@ func (s *QueryService) SetSpanRollupReads(r SpanRollupReads) {
 // buckets of align seconds, or ok false when the rollups do not cover the
 // whole range, a bucket inside it holds no rows, or reads from them are off.
 func (s *QueryService) spanRollupPlan(ctx context.Context, from, to time.Time, align int64) ([]repository.SpanRollupSegment, bool) {
-	return s.tierPlan(ctx, from, to, align, &s.rollupCoverage, s.repo.SpanRollupCoverage, s.repo, s.repo)
+	return s.tierPlan(ctx, from, to, align, &s.rollupCoverage, s.rollups.SpanRollupCoverage, s.rollups, s.rollups)
 }
 
 // spanEdgePlan is spanRollupPlan for span_edges.
 func (s *QueryService) spanEdgePlan(ctx context.Context, from, to time.Time, align int64) ([]repository.SpanRollupSegment, bool) {
-	return s.tierPlan(ctx, from, to, align, &s.edgeCoverage, s.repo.SpanEdgeCoverage,
-		spanrollup.BucketCounterFunc(s.repo.CountSpanEdgeBuckets), spanrollup.Arrivals(s.repo, s.repo))
+	return s.tierPlan(ctx, from, to, align, &s.edgeCoverage, s.rollups.SpanEdgeCoverage,
+		spanrollup.BucketCounterFunc(s.rollups.CountSpanEdgeBuckets), spanrollup.Arrivals(s.rollups, s.rollups))
 }
 
 // tierPlan plans a read of a table compacted like span_rollups, from its
@@ -166,13 +166,13 @@ func (s *QueryService) rootSpanGroups(ctx context.Context, sf repository.SpanFil
 	if sf.MinDuration == 0 && rollupStatus(sf.Status) && !sf.From.IsZero() && !sf.To.IsZero() &&
 		sf.To.Sub(sf.From) >= traceGroupRollupMinWindow {
 		if segs, ok := s.spanRollupPlan(ctx, sf.From, sf.To, 0); ok {
-			groups, err := s.repo.QueryRootSpanGroupsFromRollups(ctx, repository.SpanRollupScan{
+			groups, err := s.rollups.QueryRootSpanGroupsFromRollups(ctx, repository.SpanRollupScan{
 				Segments: segs, ProjectID: sf.ProjectID, Environment: sf.Environment, Service: sf.Service, Status: sf.Status,
 				ExcludeNames: sf.ExcludeOperations,
 			})
 			return groups, SourceRollups, err
 		}
 	}
-	groups, err := s.repo.QueryRootSpanGroups(ctx, sf)
+	groups, err := s.traces.QueryRootSpanGroups(ctx, sf)
 	return groups, SourceSpans, err
 }

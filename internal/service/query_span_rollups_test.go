@@ -162,9 +162,9 @@ func TestTraceGroupsRollupsMatchRawSpans(t *testing.T) {
 // A read the rollups cannot answer exactly reads raw spans.
 func TestDashboardRollupSourceSelection(t *testing.T) {
 	rollups, _ := rollupServices(t)
-	off := NewQueryService(rollups.repo, nil, nil)
+	off := NewQueryService(rollups.rollups.(*repository.Repository), nil, nil)
 	off.SetSpanRollupReads(SpanRollupReads{HTTPStatus: true})
-	noHTTP := NewQueryService(rollups.repo, nil, nil)
+	noHTTP := NewQueryService(rollups.rollups.(*repository.Repository), nil, nil)
 	noHTTP.SetSpanRollupReads(SpanRollupReads{Enabled: true})
 	ctx := context.Background()
 	q := DashboardQuery{From: rollupBase, To: rollupBase.Add(2 * time.Hour)}

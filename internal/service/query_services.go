@@ -141,7 +141,7 @@ func (s *QueryService) listServicesUncached(ctx context.Context, projectID int64
 	if out, ok, err := s.servicesFromRollups(ctx, projectID, from, to, kind); ok {
 		return out, err
 	}
-	aggs, err := s.repo.QueryAggregates(repository.AggregateFilter{
+	aggs, err := s.stats.QueryAggregates(repository.AggregateFilter{
 		ProjectID:   projectID,
 		Environment: env,
 		Kind:        kind,
@@ -182,7 +182,7 @@ func (s *QueryService) foldRecentServiceStats(merged map[string]*aggStats, rates
 	if env != "" {
 		return // the raw-span tail does not split by environment
 	}
-	spanStats, err := s.repo.QueryServiceStatsFromSpans(projectID, from, to, kind)
+	spanStats, err := s.stats.QueryServiceStatsFromSpans(projectID, from, to, kind)
 	if err != nil {
 		s.logger.Warn("failed to query service stats from spans", "error", err)
 	}
@@ -231,7 +231,7 @@ func (s *QueryService) ListOperations(ctx context.Context, projectID int64, serv
 
 func (s *QueryService) listOperationsUncached(ctx context.Context, projectID int64, service string, from, to time.Time, kind string) ([]OperationSummary, error) {
 	env := filter.EnvironmentScope(ctx)
-	aggs, err := s.repo.QueryAggregates(repository.AggregateFilter{
+	aggs, err := s.stats.QueryAggregates(repository.AggregateFilter{
 		ProjectID:   projectID,
 		Environment: env,
 		Service:     service,
@@ -302,7 +302,7 @@ func (s *QueryService) foldRecentOperationStats(byOp map[opKey]*aggStats, rates 
 	if env != "" {
 		return
 	}
-	spanStats, err := s.repo.QueryOperationStatsFromSpans(projectID, service, from, to, kind)
+	spanStats, err := s.stats.QueryOperationStatsFromSpans(projectID, service, from, to, kind)
 	if err != nil {
 		s.logger.Warn("failed to query operation stats from spans", "error", err)
 	}
@@ -325,7 +325,7 @@ func (s *QueryService) foldTimeseriesTail(byBucket map[time.Time]*aggStats, rate
 				statsFor(byBucket, a.Bucket.Truncate(interval)).foldAggregate(rates.rate(a.Operation), a)
 			}
 		} else if env == "" { // the raw-span tail does not split by environment
-			spanBuckets, err := s.repo.QuerySpanTimeseries(projectID, svcName, operation, fbFrom, to, int64(interval.Seconds()))
+			spanBuckets, err := s.stats.QuerySpanTimeseries(projectID, svcName, operation, fbFrom, to, int64(interval.Seconds()))
 			if err != nil {
 				s.logger.Warn("failed to query span timeseries", "error", err)
 			}
@@ -360,7 +360,7 @@ func (s *QueryService) GetTimeseries(ctx context.Context, projectID int64, svcNa
 			operation = ""
 		}
 
-		aggs, err := s.repo.QueryAggregates(repository.AggregateFilter{
+		aggs, err := s.stats.QueryAggregates(repository.AggregateFilter{
 			ProjectID:   projectID,
 			Environment: env,
 			Service:     svcName,
