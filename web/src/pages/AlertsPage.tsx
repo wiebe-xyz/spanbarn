@@ -5,25 +5,7 @@ import type { Alert } from '../api/types'
 import { ServiceSelect } from '../components/ServiceSelect'
 import { useTimeRange } from '../contexts/useTimeRange'
 import { alertToForm, emptyForm, validateAlertForm, alertPayload, type AlertFormState, type AlertType } from '../utils/alertForm'
-
-function thresholdLabel(type: AlertType) {
-  if (type === 'latency') return 'Threshold (ms)'
-  if (type === 'error_rate') return 'Threshold (%)'
-  return 'Threshold'
-}
-
-function thresholdDisplay(a: Alert) {
-  if (a.type === 'latency') return `> ${a.threshold} ms`
-  if (a.type === 'error_rate') return `> ${a.threshold}%`
-  return `${a.metricAgg ?? ''} > ${a.threshold}`
-}
-
-// durationDisplay says what the minutes next to a threshold mean: how long a
-// metric has to stay over it, or the window latency and error rate compare with.
-function durationDisplay(a: Alert) {
-  if (a.type !== 'metric_threshold') return `over ${a.comparisonWindow}m`
-  return a.forMinutes ? `for ${a.forMinutes}m` : ''
-}
+import { ALERT_KINDS, ALERT_KIND_ORDER } from '../utils/alertKinds'
 
 function relativeTime(iso: string) {
   const diff = Date.now() - new Date(iso).getTime()
@@ -129,11 +111,7 @@ export function AlertsPage(): ReactElement {
     }
   }
 
-  const typeBadge = (type: AlertType) => {
-    if (type === 'latency') return { bg: 'rgba(99,102,241,0.15)', color: '#818cf8', label: 'Latency' }
-    if (type === 'error_rate') return { bg: 'rgba(239,68,68,0.15)', color: '#f87171', label: 'Error rate' }
-    return { bg: 'rgba(34,197,94,0.15)', color: '#4ade80', label: 'Metric' }
-  }
+  const formKind = ALERT_KINDS[form.type]
 
   const inputStyle: React.CSSProperties = {
     width: '100%',
@@ -213,11 +191,12 @@ export function AlertsPage(): ReactElement {
               </thead>
               <tbody>
                 {alerts.map((a) => {
-                  const badge = typeBadge(a.type)
+                  const kind = ALERT_KINDS[a.type]
+                  const badge = kind.badge
                   return (
                     <tr key={a.id}>
                       <td>
-                        {a.type === 'metric_threshold' ? (
+                        {kind.scope === 'metric' ? (
                           <span style={{ fontWeight: 600, fontFamily: 'monospace', fontSize: '0.8125rem' }}>{a.metricName}</span>
                         ) : (
                           <>
@@ -246,9 +225,9 @@ export function AlertsPage(): ReactElement {
                         </span>
                       </td>
                       <td className="mono" style={{ fontSize: '0.8125rem' }}>
-                        {thresholdDisplay(a)}
+                        {kind.condition(a)}
                         <span style={{ color: 'var(--text-muted)', fontSize: '0.75rem', marginLeft: '0.375rem' }}>
-                          {durationDisplay(a)}
+                          {kind.duration(a)}
                         </span>
                       </td>
                       <td style={{ fontSize: '0.8125rem', color: 'var(--text-muted)' }}>
@@ -354,13 +333,13 @@ export function AlertsPage(): ReactElement {
                     value={form.type}
                     onChange={(e) => setForm((f) => ({ ...f, type: e.target.value as AlertType }))}
                   >
-                    <option value="error_rate">Error rate</option>
-                    <option value="latency">Latency (p99)</option>
-                    <option value="metric_threshold">Metric threshold</option>
+                    {ALERT_KIND_ORDER.map((type) => (
+                      <option key={type} value={type}>{ALERT_KINDS[type].optionLabel}</option>
+                    ))}
                   </select>
                 </div>
 
-                {form.type === 'metric_threshold' ? (
+                {formKind.scope === 'metric' ? (
                   <>
                     {/* Metric name + aggregation */}
                     <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '0.75rem' }}>
@@ -425,13 +404,13 @@ export function AlertsPage(): ReactElement {
 
                 {/* Threshold */}
                 <div>
-                  <label style={labelStyle}>{thresholdLabel(form.type)} *</label>
+                  <label style={labelStyle}>{formKind.thresholdLabel} *</label>
                   <input
                     style={inputStyle}
                     type="number"
                     min="0"
-                    step={form.type === 'error_rate' ? '0.1' : '1'}
-                    placeholder={form.type === 'latency' ? '500' : form.type === 'error_rate' ? '5' : '100'}
+                    step={formKind.thresholdStep}
+                    placeholder={formKind.thresholdPlaceholder}
                     value={form.threshold}
                     onChange={(e) => setForm((f) => ({ ...f, threshold: e.target.value }))}
                     required
@@ -440,7 +419,7 @@ export function AlertsPage(): ReactElement {
 
                 {/* Windows */}
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
-                  {form.type === 'metric_threshold' ? (
+                  {formKind.window === 'for' ? (
                     <div>
                       <label style={labelStyle} htmlFor="alert-for-minutes">For (min)</label>
                       <input
