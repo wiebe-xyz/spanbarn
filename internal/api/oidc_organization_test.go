@@ -64,7 +64,7 @@ func TestOIDCCallbackRefusesWhenOrganizationUnset(t *testing.T) {
 	idp := newFakeIdP(t)
 	svc, _ := newTestSessions(t)
 	cfg := idp.client().Config()
-	cfg.RequiredOrganizationID = ""
+	cfg.RequiredOrganizationIDs = nil
 	s := &Server{logger: slog.Default(), oidc: auth.NewOIDCClient(cfg), sessions: svc}
 	idp.script(0, "at-1", "rt-1", map[string]any{"nonce": "nonce-1"})
 

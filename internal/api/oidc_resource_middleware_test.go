@@ -44,7 +44,7 @@ func newTestOIDC(t *testing.T, audiences ...string) (*auth.OIDCClient, func(map[
 		}}})
 	})
 
-	oc := auth.NewOIDCClient(auth.OIDCConfig{Issuer: issuer, ClientID: "spanbarn-web", RequiredOrganizationID: testOrgHome, ResourceAudiences: audiences})
+	oc := auth.NewOIDCClient(auth.OIDCConfig{Issuer: issuer, ClientID: "spanbarn-web", RequiredOrganizationIDs: []string{testOrgHome}, ResourceAudiences: audiences})
 
 	sign := func(claims map[string]any) string {
 		signer, err := jose.NewSigner(

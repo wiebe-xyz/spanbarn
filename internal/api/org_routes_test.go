@@ -118,7 +118,7 @@ func TestForeignOrganizationIsRefusedOnEveryRoute(t *testing.T) {
 	srv := NewServerWithQuery(ServerConfig{APIKey: "test-key", Version: "test"},
 		ingest.NewHandler(q, sp, 0, slog.Default()), service.NewQueryService(repo, nil, nil), sm, slog.Default(),
 		WithRepository(repo))
-	srv.SetOIDCClient(auth.NewOIDCClient(auth.OIDCConfig{RequiredOrganizationID: testOrgHome + "," + testOrgOther}))
+	srv.SetOIDCClient(auth.NewOIDCClient(auth.OIDCConfig{RequiredOrganizationIDs: []string{testOrgHome, testOrgOther}}))
 
 	mint := func(org string) string {
 		token, _, err := sm.Create("user-"+org, "oidc", &session.OIDCData{
@@ -182,7 +182,7 @@ func TestForeignOrganizationIsRefusedOnEveryRoute(t *testing.T) {
 
 // ownerOnly lets through every caller except one from a foreign organization.
 func TestOwnerOnlyRefusesOnlyAForeignOrganization(t *testing.T) {
-	oc := auth.NewOIDCClient(auth.OIDCConfig{RequiredOrganizationID: "org-owner,org-e2e"})
+	oc := auth.NewOIDCClient(auth.OIDCConfig{RequiredOrganizationIDs: []string{"org-owner", "org-e2e"}})
 	cases := []struct {
 		name string
 		org  string

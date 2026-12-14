@@ -80,10 +80,10 @@ func (it *oidcTestIssuer) sign(t *testing.T, claims map[string]any) string {
 
 func (it *oidcTestIssuer) client(aud ...string) *OIDCClient {
 	return NewOIDCClient(OIDCConfig{
-		Issuer:                 it.server.URL,
-		ClientID:               "spanbarn-web",
-		ResourceAudiences:      aud,
-		RequiredOrganizationID: "org_home",
+		Issuer:                  it.server.URL,
+		ClientID:                "spanbarn-web",
+		ResourceAudiences:       aud,
+		RequiredOrganizationIDs: []string{"org_home"},
 	})
 }
 

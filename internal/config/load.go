@@ -62,7 +62,7 @@ func loadOIDC() OIDCConfig {
 		ClientSecret:          os.Getenv("SPANBARN_OIDC_CLIENT_SECRET"),
 		RedirectURL:           os.Getenv("SPANBARN_OIDC_REDIRECT_URL"),
 		OrganizationID:        os.Getenv("SPANBARN_OIDC_ORGANIZATION_ID"),
-		ExtraOrganizationIDs:  os.Getenv("SPANBARN_OIDC_EXTRA_ORGANIZATION_IDS"),
+		ExtraOrganizationIDs:  getenvList("SPANBARN_OIDC_EXTRA_ORGANIZATION_IDS"),
 		ResourceAudiences:     getenvList("SPANBARN_OIDC_RESOURCE_AUDIENCES"),
 		CLIClientID:           os.Getenv("SPANBARN_OIDC_CLI_CLIENT_ID"),
 		PostLogoutRedirectURI: os.Getenv("SPANBARN_OIDC_POST_LOGOUT_REDIRECT_URI"),

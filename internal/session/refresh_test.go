@@ -123,12 +123,12 @@ func (is *issuer) down() {
 
 func (is *issuer) client() *auth.OIDCClient {
 	return auth.NewOIDCClient(auth.OIDCConfig{
-		Issuer:                 is.srv.URL,
-		ClientID:               "spanbarn-web",
-		ClientSecret:           "sek",
-		RedirectURL:            "https://spanbarn.example.com/api/v1/oidc/callback",
-		RequiredOrganizationID: testOrg,
-		PostLogoutRedirectURI:  "https://spanbarn.example.com/",
+		Issuer:                  is.srv.URL,
+		ClientID:                "spanbarn-web",
+		ClientSecret:            "sek",
+		RedirectURL:             "https://spanbarn.example.com/api/v1/oidc/callback",
+		RequiredOrganizationIDs: []string{testOrg},
+		PostLogoutRedirectURI:   "https://spanbarn.example.com/",
 	})
 }
 
