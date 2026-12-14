@@ -138,7 +138,7 @@ Retention expires shards by period (`Repository.ExpireShards`, called from the h
 
 `SnapshotSettings` (`repository/dr.go`) keeps snapshotting main only; settings never move. Other single-file assumptions to update:
 
-- WAL checkpointing in `engine/db.go` runs per write handle, so each file gets its own PASSIVE/TRUNCATE loop.
+- WAL checkpointing in `engine/db_checkpoint.go` runs per write handle, so each file gets its own PASSIVE/TRUNCATE loop.
 - `spanbarn db snapshot-settings` (`cmd/spanbarn/cli_db.go`) writes a main file whose telemetry tables are present and empty. After the split the moved tables are absent from main, and the writer creates an empty `spans.db` and empty current shards on first start, so a restored snapshot still serves with no extra step. A test restores a snapshot into an empty directory and starts the writer against it.
 
 ### Migration path
