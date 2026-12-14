@@ -165,3 +165,59 @@ func scanVictimIDs(ctx context.Context, q rowQuerier, query string, args ...any)
 	}
 	return ids, rows.Close()
 }
+
+// DeleteProjectLogsOlderThan removes one project's log records ingested before
+// cutoff, error-trace logs included, from the live and kept tables. It backs a
+// per-project cap for projects whose logs hold content that should not outlive
+// it. Logs of pinned traces are still kept. With sharded logs the rows live in
+// the shard files, so those are trimmed too; main's own tables may be gone.
+func (r *Repository) DeleteProjectLogsOlderThan(ctx context.Context, projectID int64, cutoff time.Time) (int64, error) {
+	var total int64
+	for _, table := range []string{"logs", "kept_logs"} {
+		// Main drops a sharded family's table once it is empty.
+		if has, err := r.readsHaveTable(ctx, table); err != nil {
+			return total, err
+		} else if !has {
+			continue
+		}
+		n, err := r.deleteProjectLogsFromTable(ctx, table, projectID, cutoff)
+		total += n
+		if err != nil {
+			return total, err
+		}
+	}
+	n, err := r.deleteProjectLogsFromShards(ctx, projectID, cutoff)
+	return total + n, err
+}
+
+// deleteProjectLogsFromShards removes one project's logs older than cutoff from
+// every logs shard that can hold them, sparing logs of pinned traces. Pins live
+// in main, so they are read once and handed to each shard as a JSON list. Each
+// shard goes through the same chunked deleter as main's tables.
+func (r *Repository) deleteProjectLogsFromShards(ctx context.Context, projectID int64, cutoff time.Time) (int64, error) {
+	m := r.shards
+	if m == nil || !m.Sharded(engine.FamilyLogs) {
+		return 0, nil
+	}
+	rows, err := m.Rows(ctx)
+	if err != nil {
+		return 0, err
+	}
+	pinned, err := r.pinnedTraceIDsJSON(ctx, projectID)
+	if err != nil {
+		return 0, err
+	}
+	var total int64
+	for _, row := range rows {
+		// A shard that starts after the cutoff holds nothing older than it.
+		if row.Family != engine.FamilyLogs || row.Start.After(cutoff) {
+			continue
+		}
+		n, err := r.deleteLogCapChunks(ctx, r.shardLogCapScope(ctx, row, projectID, cutoff, pinned))
+		total += n
+		if err != nil {
+			return total, err
+		}
+	}
+	return total, nil
+}
