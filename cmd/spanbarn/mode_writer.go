@@ -67,6 +67,7 @@ func runWriterMode(cfg config.Config, logger *slog.Logger) error {
 		return err
 	}
 	w.startAggregation()
+	w.startSelfMetrics()
 	w.startSchedulers()
 	w.startQueueWorker()
 	w.startConsumers()
@@ -175,7 +176,7 @@ func (w *writerMode) wireAPI() {
 	logger.Info("writer API ready")
 
 	// Self-metrics recorder wired to the API server now; gauges and reporter are
-	// started after the write queue and metric accumulator are available (step 5).
+	// started by startSelfMetrics once the write queue and metric accumulator exist.
 	w.selfRec = selfmetrics.NewRecorder()
 	w.apiServer.SetSelfMetricsRecorder(w.selfRec)
 }
@@ -196,8 +197,7 @@ func (w *writerMode) connectQueue() error {
 	return nil
 }
 
-// startAggregation builds the span and metric accumulators and completes the
-// self-metrics wiring: rollup callback, queue depth gauges and the reporter.
+// startAggregation builds the span and metric accumulators.
 func (w *writerMode) startAggregation() {
 	aggInterval := parseAggregationInterval(w.cfg.AggregationInterval)
 	w.accumulator = aggregation.NewAccumulator(w.repo, aggInterval, 30*time.Second, w.logger)
@@ -207,7 +207,13 @@ func (w *writerMode) startAggregation() {
 	// slot, so a cold page cache costs the read and not the writer (#371).
 	w.repo.SetRollupReads(w.roDB.DB)
 	w.metricAccumulator = aggregation.NewMetricAccumulator(w.repo, aggInterval, 30*time.Second, w.logger)
+}
 
+// startSelfMetrics completes the self-metrics wiring that wireAPI began with the
+// recorder: the rollup callback, the queue depth and memory gauges, the queue
+// stall watch and the reporter. It needs the write queue and the metric
+// accumulator, so it runs after startAggregation.
+func (w *writerMode) startSelfMetrics() {
 	w.metricAccumulator.SetOnPersist(w.selfRec.AddRollups)
 	registerQueueDepthGauges(w.ctx, w.selfRec, w.writeQueue)
 	startQueueStallWatch(w.ctx, &w.wg, w.cfg, w.selfRec, w.writeQueue, w.logger)
