@@ -315,3 +315,45 @@ func (r *Repository) trimByWindows(
 		}
 	}
 }
+
+// DeleteLogsOlderThan removes log records ingested before cutoff, skipping logs
+// whose trace_id is pinned or appears in recently-sampled error_samples.
+func (r *Repository) DeleteLogsOlderThan(ctx context.Context, cutoff, errorLogCutoff time.Time) (int64, error) {
+	// Per project so each batch seeks idx_logs_project_ingested instead of
+	// full-scanning the logs table on a global `WHERE ingested_at < ?` (logs has
+	// no standalone ingested_at index).
+	//
+	// The exemptions use NOT EXISTS (indexed seek per candidate row) rather than
+	// `trace_id NOT IN (SELECT ... FROM error_samples ...)`. The NOT IN form
+	// materialised the whole error_samples table (270k+ rows, a full scan with a
+	// per-row sampled_at fetch) on EVERY batch of EVERY project — a single batch
+	// took 90s+ and held the one write slot the whole time, wedging the writer.
+	// NOT EXISTS seeks idx_error_samples_trace by the candidate row's trace_id, so
+	// the cost scales with the small logs set, not the large error_samples table.
+	// It is also NULL-safe (NOT IN deletes nothing if the subquery yields a NULL).
+	//
+	// kept_logs (the error-trace and pinned logs copied out of expired logs
+	// shards) expires under the same rule.
+	n, err := r.deleteLogsFrom(ctx, "logs", cutoff, errorLogCutoff)
+	if err != nil {
+		return n, err
+	}
+	kept, err := r.deleteLogsFrom(ctx, "kept_logs", cutoff, errorLogCutoff)
+	return n + kept, err
+}
+
+func (r *Repository) deleteLogsFrom(ctx context.Context, table string, cutoff, errorLogCutoff time.Time) (int64, error) {
+	pids, err := r.distinctProjectIDs(ctx, table)
+	if err != nil {
+		return 0, err
+	}
+	var total int64
+	for _, pid := range pids {
+		n, err := r.trimLogsFrom(ctx, table, pid, cutoff, errorLogCutoff)
+		total += n
+		if err != nil {
+			return total, err
+		}
+	}
+	return total, nil
+}

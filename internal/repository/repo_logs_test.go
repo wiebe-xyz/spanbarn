@@ -288,22 +288,13 @@ func TestPinnedTracesCRUD(t *testing.T) {
 		t.Fatalf("PinTrace: %v", err)
 	}
 
-	// IsTracePinned should return true.
-	pinned, err := repo.IsTracePinned(ctx, 1, "trace-abc")
-	if err != nil {
-		t.Fatalf("IsTracePinned: %v", err)
-	}
-	if !pinned {
-		t.Error("expected trace to be pinned")
-	}
-
 	// Different project: not pinned.
-	pinned2, err := repo.IsTracePinned(ctx, 2, "trace-abc")
+	other, err := repo.ListPinnedTraces(ctx, 2)
 	if err != nil {
-		t.Fatalf("IsTracePinned p2: %v", err)
+		t.Fatalf("ListPinnedTraces p2: %v", err)
 	}
-	if pinned2 {
-		t.Error("trace should not be pinned for project 2")
+	if len(other) != 0 {
+		t.Errorf("trace should not be pinned for project 2, got %+v", other)
 	}
 
 	// List.
@@ -327,14 +318,6 @@ func TestPinnedTracesCRUD(t *testing.T) {
 	// Unpin.
 	if err := repo.UnpinTrace(ctx, 1, "trace-abc"); err != nil {
 		t.Fatalf("UnpinTrace: %v", err)
-	}
-
-	pinned3, err := repo.IsTracePinned(ctx, 1, "trace-abc")
-	if err != nil {
-		t.Fatalf("IsTracePinned after unpin: %v", err)
-	}
-	if pinned3 {
-		t.Error("trace should not be pinned after unpin")
 	}
 
 	list3, _ := repo.ListPinnedTraces(ctx, 1)
