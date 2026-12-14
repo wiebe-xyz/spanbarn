@@ -40,18 +40,14 @@ type pinnedTracesResponse struct {
 	Pinned []pinnedTraceJSON `json:"pinned"`
 }
 
-// handleLogs handles GET /api/v1/logs
-func (h *logsQueryHandlers) handleLogs(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed", "")
-		return
-	}
-
-	projectID := parseInt64Param(r, "project_id", 0)
+// logFilterFromRequest reads the filter the log list and the volume histogram
+// share, so both count the same rows for the same query string. It writes the
+// error response itself and reports false when the request is invalid.
+func logFilterFromRequest(w http.ResponseWriter, r *http.Request) (service.LogFilter, bool) {
 	from, to, err := parseTimeRange(r)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid time range", err.Error())
-		return
+		return service.LogFilter{}, false
 	}
 	if from.IsZero() {
 		from = time.Now().Add(-24 * time.Hour)
@@ -64,14 +60,14 @@ func (h *logsQueryHandlers) handleLogs(w http.ResponseWriter, r *http.Request) {
 	for k := range attrs {
 		if !service.ValidLabelKey(k) {
 			writeError(w, http.StatusBadRequest, "invalid label key", "")
-			return
+			return service.LogFilter{}, false
 		}
 	}
 
-	f := service.LogFilter{
+	return service.LogFilter{
 		Attributes:  attrs,
 		Ascending:   r.URL.Query().Get("order") == "asc",
-		ProjectID:   projectID,
+		ProjectID:   parseInt64Param(r, "project_id", 0),
 		TraceID:     r.URL.Query().Get("trace_id"),
 		SpanID:      r.URL.Query().Get("span_id"),
 		MinSeverity: int32(parseIntParam(r, "severity", 0)),
@@ -81,6 +77,19 @@ func (h *logsQueryHandlers) handleLogs(w http.ResponseWriter, r *http.Request) {
 		To:          to,
 		Limit:       parseIntParam(r, "limit", 200),
 		Offset:      parseIntParam(r, "offset", 0),
+	}, true
+}
+
+// handleLogs handles GET /api/v1/logs
+func (h *logsQueryHandlers) handleLogs(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed", "")
+		return
+	}
+
+	f, ok := logFilterFromRequest(w, r)
+	if !ok {
+		return
 	}
 
 	rows, total, err := h.svc.Query(r.Context(), f)
@@ -127,20 +136,12 @@ func (h *logsQueryHandlers) handleLogsHistogram(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	projectID := parseInt64Param(r, "project_id", 0)
-	from, to, err := parseTimeRange(r)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid time range", err.Error())
+	f, ok := logFilterFromRequest(w, r)
+	if !ok {
 		return
 	}
-	if from.IsZero() {
-		from = time.Now().Add(-24 * time.Hour)
-	}
-	if to.IsZero() {
-		to = time.Now()
-	}
 
-	span := to.Sub(from)
+	span := f.To.Sub(f.From)
 	var bucketSecs int
 	switch {
 	case span <= time.Hour:
@@ -153,15 +154,6 @@ func (h *logsQueryHandlers) handleLogsHistogram(w http.ResponseWriter, r *http.R
 		bucketSecs = 10800
 	default:
 		bucketSecs = 86400
-	}
-
-	f := service.LogFilter{
-		ProjectID:   projectID,
-		MinSeverity: int32(parseIntParam(r, "severity", 0)),
-		Service:     r.URL.Query().Get("service"),
-		Search:      r.URL.Query().Get("search"),
-		From:        from,
-		To:          to,
 	}
 
 	buckets, err := h.svc.Histogram(r.Context(), f, bucketSecs)
