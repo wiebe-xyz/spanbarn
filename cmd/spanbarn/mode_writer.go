@@ -58,6 +58,14 @@ func runWriterMode(cfg config.Config, logger *slog.Logger) error {
 	}
 	w.wireAPI()
 	if err := w.connectQueue(); err != nil {
+		if stoppedWhileWaiting(ctx, err) {
+			// Readiness is already true from step 4. Nothing past the queue has
+			// started, so there is nothing to drain: stop serving and leave.
+			logger.Info("shutdown requested while waiting for the write queue")
+			w.probes.SetReady(false)
+			shutdownHTTP(w.httpServer, logger, "writer shutdown error")
+			return nil
+		}
 		return err
 	}
 	w.startAggregation()
