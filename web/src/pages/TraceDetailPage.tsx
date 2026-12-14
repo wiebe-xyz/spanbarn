@@ -5,21 +5,7 @@ import type { TraceDetail, LogEntry } from '../api/types'
 import { SpanWaterfall } from '../components/SpanWaterfall'
 import { formatDuration } from '../traces/spanTree'
 import { api } from '../api/client'
-
-function severityColor(n: number): string {
-  if (n >= 17) return 'var(--error, #ef4444)'
-  if (n >= 13) return 'var(--warning, #f59e0b)'
-  if (n >= 9) return 'var(--accent, #6366f1)'
-  return 'var(--text-muted)'
-}
-
-function severityLabel(n: number, text: string): string {
-  if (text) return text.slice(0, 5).toUpperCase()
-  if (n >= 17) return 'ERROR'
-  if (n >= 13) return 'WARN'
-  if (n >= 9) return 'INFO'
-  return 'DEBUG'
-}
+import { TRACE_PANEL_COLORS, severityColor, severityLabel } from '../utils/severity'
 
 export function TraceDetailPage(): ReactElement {
   const { traceId } = useParams<{ traceId: string }>()
@@ -302,8 +288,8 @@ export function TraceDetailPage(): ReactElement {
                             borderRadius: '0.2rem',
                             fontSize: '0.65rem',
                             fontWeight: 700,
-                            color: severityColor(log.severityNumber),
-                            background: severityColor(log.severityNumber) + '22',
+                            color: severityColor(log.severityNumber, TRACE_PANEL_COLORS),
+                            background: severityColor(log.severityNumber, TRACE_PANEL_COLORS) + '22',
                             fontFamily: 'monospace',
                           }}>
                             {severityLabel(log.severityNumber, log.severityText)}

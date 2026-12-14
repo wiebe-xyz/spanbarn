@@ -6,6 +6,7 @@ import { TimeRangeSelector } from '../components/TimeRangeSelector'
 import { AutoRefresh } from '../components/AutoRefresh'
 import { getTimeRange } from '../utils/timeRange'
 import { useTimeRange } from '../contexts/useTimeRange'
+import { LOG_LIST_COLORS, severityColor, severityLabel } from '../utils/severity'
 
 const SEVERITY_LEVELS = [
   { label: 'ALL', value: 0 },
@@ -14,22 +15,6 @@ const SEVERITY_LEVELS = [
   { label: 'WARN', value: 13 },
   { label: 'ERROR', value: 17 },
 ]
-
-function severityColor(n: number): string {
-  if (n >= 17) return '#ef4444'
-  if (n >= 13) return '#f59e0b'
-  if (n >= 9) return '#6366f1'
-  return '#6b7280'
-}
-
-function severityLabel(n: number, text: string): string {
-  if (text) return text.slice(0, 5).toUpperCase()
-  if (n >= 17) return 'ERROR'
-  if (n >= 13) return 'WARN'
-  if (n >= 9) return 'INFO'
-  if (n >= 5) return 'DEBUG'
-  return 'TRACE'
-}
 
 function getServiceName(attrs: Record<string, unknown>): string {
   const v = attrs['service.name']
@@ -95,7 +80,7 @@ function LogCard({
   onToggle: () => void
   onTrace: (id: string) => void
 }): ReactElement {
-  const color = severityColor(log.severityNumber)
+  const color = severityColor(log.severityNumber, LOG_LIST_COLORS)
   const label = severityLabel(log.severityNumber, log.severityText)
   const service = getServiceName(log.attributes)
   const chips = getAttrChips(log.attributes)
