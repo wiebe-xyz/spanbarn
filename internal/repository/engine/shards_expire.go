@@ -131,6 +131,18 @@ func (m *ShardManager) OnShard(f Family, start time.Time, label string, fn func(
 	})
 }
 
+// OnShardRows is OnShard for a write that reports how many rows it wrote, so
+// the job's write.rows is recorded.
+func (m *ShardManager) OnShardRows(f Family, start time.Time, label string, fn func(db *sql.DB) (int64, error)) error {
+	return m.onQueueRows(f, label, func() (int64, error) {
+		h, err := m.shard(context.Background(), m.specs[f], start)
+		if err != nil {
+			return writescheduler.NoRows, err
+		}
+		return fn(h.DB)
+	})
+}
+
 // onQueue runs fn on f's write queue, or inline without one.
 func (m *ShardManager) onQueue(f Family, label string, fn func() error) error {
 	return m.onQueueRows(f, label, func() (int64, error) { return writescheduler.NoRows, fn() })

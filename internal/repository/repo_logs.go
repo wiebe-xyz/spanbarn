@@ -267,7 +267,8 @@ func (r *Repository) DeleteProjectLogsOlderThan(ctx context.Context, projectID i
 
 // deleteProjectLogsFromShards removes one project's logs older than cutoff from
 // every logs shard that can hold them, sparing logs of pinned traces. Pins live
-// in main, so they are read once and handed to each shard as a JSON list.
+// in main, so they are read once and handed to each shard as a JSON list. Each
+// shard goes through the same chunked deleter as main's tables.
 func (r *Repository) deleteProjectLogsFromShards(ctx context.Context, projectID int64, cutoff time.Time) (int64, error) {
 	m := r.shards
 	if m == nil || !m.Sharded(engine.FamilyLogs) {
@@ -287,31 +288,10 @@ func (r *Repository) deleteProjectLogsFromShards(ctx context.Context, projectID 
 		if row.Family != engine.FamilyLogs || row.Start.After(cutoff) {
 			continue
 		}
-		for {
-			if err := ctx.Err(); err != nil {
-				return total, err
-			}
-			var n int64
-			if err := m.OnShard(row.Family, row.Start, "projectLogCap", func(db *sql.DB) error {
-				res, e := db.ExecContext(ctx, `
-					DELETE FROM logs WHERE rowid IN (
-					    SELECT rowid FROM logs
-					    WHERE project_id = ? AND ingested_at < ?
-					    AND (trace_id IS NULL OR trace_id NOT IN (SELECT value FROM json_each(?)))
-					    LIMIT ?)`,
-					projectID, cutoff.UTC(), pinned, retentionDeleteBatch)
-				if e != nil {
-					return e
-				}
-				n, _ = res.RowsAffected()
-				return nil
-			}); err != nil {
-				return total, err
-			}
-			total += n
-			if n < retentionDeleteBatch {
-				break
-			}
+		n, err := r.deleteLogCapChunks(ctx, r.shardLogCapScope(ctx, row, projectID, cutoff, pinned))
+		total += n
+		if err != nil {
+			return total, err
 		}
 	}
 	return total, nil
