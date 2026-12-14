@@ -24,10 +24,8 @@ func projectLogVictimsSQL(table string) string {
 		(SELECT 1 FROM %[1]s k WHERE k.trace_id = l.trace_id LIMIT 1)
 		FROM %[1]s l
 		WHERE l.project_id = ?1 AND l.ingested_at < ?2
-		AND (l.trace_id IS NULL OR NOT EXISTS (
-			SELECT 1 FROM pinned_traces p
-			WHERE p.project_id = l.project_id AND p.trace_id = l.trace_id))
-		LIMIT ?3`, table)
+		AND (l.trace_id IS NULL OR NOT %[2]s)
+		LIMIT ?3`, table, pinnedTraceSQL("l"))
 }
 
 // deleteProjectLogRowsSQL deletes the listed rows and checks each one again: the
@@ -36,9 +34,7 @@ func deleteProjectLogRowsSQL(table string) string {
 	return fmt.Sprintf(`DELETE FROM %[1]s
 		WHERE rowid IN (SELECT value FROM json_each(?1))
 		AND project_id = ?2 AND ingested_at < ?3
-		AND (trace_id IS NULL OR NOT EXISTS (
-			SELECT 1 FROM pinned_traces p
-			WHERE p.project_id = %[1]s.project_id AND p.trace_id = %[1]s.trace_id))`, table)
+		AND (trace_id IS NULL OR NOT %[2]s)`, table, pinnedTraceSQL(table))
 }
 
 // deleteProjectLogsFromTable deletes one project's rows of a table in main past
