@@ -2,10 +2,13 @@ package repository
 
 import (
 	"context"
+	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/wiebe-xyz/spanbarn/internal/repository/engine"
+	"github.com/wiebe-xyz/spanbarn/internal/writescheduler"
 )
 
 // With logs sharded, main's logs table is dropped once empty. The per-project
@@ -45,5 +48,47 @@ func TestDeleteProjectLogsOlderThanOnShardedLogs(t *testing.T) {
 	}
 	if n, err := repo.DeleteProjectLogsOlderThan(ctx, 1, mustTime(t, "2026-10-03T00:00:00Z")); err != nil || n != 0 {
 		t.Errorf("early cutoff: deleted %d, err %v, want nothing", n, err)
+	}
+}
+
+// The shard path used to delete 1000 rows per job with its victim select inside
+// the DELETE, unreported. It now runs through the same chunked deleter as main:
+// a short read job and then one job per projectLogCapChunk rows, each reporting
+// its rows, with pinned traces and other projects spared.
+func TestDeleteProjectLogsOnShardRunsInChunksAndReportsRows(t *testing.T) {
+	jobRows := recordJobRows(t)
+	path := filepath.Join(t.TempDir(), "spanbarn.db")
+	clock := mustTime(t, "2026-10-04T10:00:00Z")
+	store := openShardedStorage(t, path, &clock)
+	repo := ForStorage(store)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	const file = "logs-20261004.db"
+	insertProjectLogs(t, repo, 1, "", projectLogCapChunk*2+3)
+	insertProjectLogs(t, repo, 1, "pin", 1)
+	insertProjectLogs(t, repo, 2, "", 1)
+	if err := repo.PinTrace(ctx, 1, "pin", "kept"); err != nil {
+		t.Fatalf("PinTrace: %v", err)
+	}
+	stampFile(t, filepath.Join(engine.ShardsDir(path), file), "logs", "2026-10-04 10:00:00")
+
+	s := writescheduler.New()
+	store.Shards.SetScheduler(engine.FamilyLogs, s)
+	go s.Run(ctx)
+
+	n, err := repo.DeleteProjectLogsOlderThan(ctx, 1, mustTime(t, "2026-10-05T00:00:00Z"))
+	if err != nil {
+		t.Fatalf("DeleteProjectLogsOlderThan: %v", err)
+	}
+	if want := int64(projectLogCapChunk*2 + 3); n != want {
+		t.Errorf("deleted %d, want %d", n, want)
+	}
+	label := "DeleteProjectLogsOlderThan:" + engine.FamilyLogs.String()
+	if got, want := jobRows()[label], []int64{projectLogCapChunk, projectLogCapChunk, 3}; !slices.Equal(got, want) {
+		t.Errorf("%s job rows = %v, want %v", label, got, want)
+	}
+	if got := shardRows(t, path, file, "logs"); got != 2 {
+		t.Errorf("shard keeps %d logs, want the pinned one and the other project's", got)
 	}
 }

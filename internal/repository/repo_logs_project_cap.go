@@ -37,13 +37,21 @@ func deleteProjectLogRowsSQL(table string) string {
 		AND (trace_id IS NULL OR NOT %[2]s)`, table, pinnedTraceSQL(table))
 }
 
-// deleteProjectLogsFromTable deletes one project's rows of a table in main past
-// the cutoff, projectLogCapChunk per write job, with each chunk read off the
-// write slot.
-func (r *Repository) deleteProjectLogsFromTable(ctx context.Context, table string, projectID int64, cutoff time.Time) (int64, error) {
-	f := engine.TableFamily(table)
-	label := "DeleteProjectLogsOlderThan:" + f.String()
-	query := deleteProjectLogRowsSQL(table)
+// logCapScope is where one project's cap deletes: a table in main or one logs
+// shard. deleteLogCapChunks reads a chunk of victims with victims, outside the
+// write slot where the scope has a read pool, and removes it with remove, one
+// write job per chunk that reports its rows.
+type logCapScope struct {
+	victims func() ([]int64, error)
+	remove  func(ids []int64) (int64, error)
+}
+
+// deleteLogCapChunks is the one deleter behind DeleteProjectLogsOlderThan, for
+// main's tables and for shards alike. It deletes projectLogCapChunk rows per
+// write job and yields between chunks. #493 bounded only the main path; the
+// shard path deleted 1000 rows per job with its victim select inside the
+// DELETE, unreported and with no yield.
+func (r *Repository) deleteLogCapChunks(ctx context.Context, sc logCapScope) (int64, error) {
 	var total int64
 	for first := true; ; first = false {
 		if !first && !r.yieldBetweenBatches(ctx) {
@@ -52,17 +60,76 @@ func (r *Repository) deleteProjectLogsFromTable(ctx context.Context, table strin
 		if err := ctx.Err(); err != nil {
 			return total, err
 		}
-		ids, err := r.projectLogVictims(ctx, table, projectID, cutoff)
+		ids, err := sc.victims()
 		if err != nil || len(ids) == 0 {
 			return total, err
 		}
-		n, err := r.submitRows(f, writescheduler.Low, label, func(db *sql.DB) (int64, error) {
-			return deleteRowsByID(ctx, db, query, ids, projectID, cutoff)
-		})
+		n, err := sc.remove(ids)
 		total += n
 		if err != nil || n == 0 || len(ids) < projectLogCapChunk {
 			return total, err
 		}
+	}
+}
+
+// deleteProjectLogsFromTable deletes one project's rows of a table in main past
+// the cutoff, projectLogCapChunk per write job, with each chunk read off the
+// write slot.
+func (r *Repository) deleteProjectLogsFromTable(ctx context.Context, table string, projectID int64, cutoff time.Time) (int64, error) {
+	f := engine.TableFamily(table)
+	label := "DeleteProjectLogsOlderThan:" + f.String()
+	query := deleteProjectLogRowsSQL(table)
+	return r.deleteLogCapChunks(ctx, logCapScope{
+		victims: func() ([]int64, error) {
+			return r.projectLogVictims(ctx, table, projectID, cutoff)
+		},
+		remove: func(ids []int64) (int64, error) {
+			return r.submitRows(f, writescheduler.Low, label, func(db *sql.DB) (int64, error) {
+				return deleteRowsByID(ctx, db, query, ids, projectID, cutoff)
+			})
+		},
+	})
+}
+
+// shardLogCapSQL read and delete one project's rows in a logs shard. Pins live
+// in main, so both take them as a JSON list; the delete checks each row again
+// because the list of victims was read in an earlier job.
+const (
+	shardLogVictimsSQL = `SELECT rowid, NULL FROM logs
+		WHERE project_id = ?1 AND ingested_at < ?2
+		AND (trace_id IS NULL OR trace_id NOT IN (SELECT value FROM json_each(?3)))
+		LIMIT ?4`
+	shardLogDeleteSQL = `DELETE FROM logs
+		WHERE rowid IN (SELECT value FROM json_each(?1))
+		AND project_id = ?2 AND ingested_at < ?3
+		AND (trace_id IS NULL OR trace_id NOT IN (SELECT value FROM json_each(?4)))`
+)
+
+// shardLogCapScope is the scope of one logs shard. A shard has no read pool, so
+// the victim read is its own short job on the shard's queue, and the delete is
+// a second job that holds nothing but the DELETE.
+func (r *Repository) shardLogCapScope(ctx context.Context, row engine.ShardRow, projectID int64, cutoff time.Time, pinned string) logCapScope {
+	m := r.shards
+	label := "DeleteProjectLogsOlderThan:" + row.Family.String()
+	return logCapScope{
+		victims: func() ([]int64, error) {
+			var ids []int64
+			err := m.OnShard(row.Family, row.Start, label+":read", func(db *sql.DB) error {
+				var e error
+				ids, e = scanVictimIDs(ctx, db, shardLogVictimsSQL, projectID, cutoff.UTC(), pinned, projectLogCapChunk)
+				return e
+			})
+			return ids, err
+		},
+		remove: func(ids []int64) (int64, error) {
+			var n int64
+			err := m.OnShardRows(row.Family, row.Start, label, func(db *sql.DB) (int64, error) {
+				var e error
+				n, e = deleteRowsByID(ctx, db, shardLogDeleteSQL, ids, projectID, cutoff.UTC(), pinned)
+				return n, e
+			})
+			return n, err
+		},
 	}
 }
 
@@ -73,7 +140,13 @@ func (r *Repository) projectLogVictims(ctx context.Context, table string, projec
 	if r.logTrimReads != nil {
 		q = r.logTrimReads
 	}
-	rows, err := q.QueryContext(ctx, projectLogVictimsSQL(table), projectID, cutoff, projectLogCapChunk)
+	return scanVictimIDs(ctx, q, projectLogVictimsSQL(table), projectID, cutoff, projectLogCapChunk)
+}
+
+// scanVictimIDs runs a victim query whose first column is the row id and whose
+// second column is read only to warm a page.
+func scanVictimIDs(ctx context.Context, q rowQuerier, query string, args ...any) ([]int64, error) {
+	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
