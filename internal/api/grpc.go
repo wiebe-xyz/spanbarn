@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"net"
 	"strings"
@@ -13,7 +12,6 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
-	"github.com/wiebe-xyz/spanbarn/internal/auth"
 	"github.com/wiebe-xyz/spanbarn/internal/observability"
 
 	collectorlogspb "go.opentelemetry.io/proto/otlp/collector/logs/v1"
@@ -153,40 +151,15 @@ func grpcAuthInterceptor(s *Server) grpc.UnaryServerInterceptor {
 			return nil, refuse("missing api key")
 		}
 
-		if s.authorizer != nil {
-			ident, err := s.authorizer.AuthorizeIdentity(key)
-			if errors.Is(err, auth.ErrKeyLookupFailed) {
-				return nil, status.Error(codes.Unavailable, "api key check unavailable, retry")
-			}
-			if err != nil {
-				return nil, refuse("invalid api key")
-			}
-			ctx = SetProjectID(ctx, ident.ProjectID)
-			ctx = SetScope(ctx, ident.Scope)
-			ctx = SetEnvironment(ctx, ident.Environment)
-			s.keyUse.use(ident, newKeyUseRequest(strings.Join(md.Get("user-agent"), " "), peerHost(ctx), info.FullMethod, strings.Join(md.Get("origin"), " "), strings.Join(md.Get("referer"), " ")))
-		} else {
-			if key != s.apiKey {
-				return nil, refuse("invalid api key")
-			}
-			ctx = SetProjectID(ctx, 0)
-			ctx = SetScope(ctx, "ingest")
+		ident, err := s.keyCheck().identify(key)
+		if err != nil {
+			return nil, grpcKeyError(err, refuse)
 		}
+		ctx = withIdentity(ctx, ident)
+		s.keyUse.use(ident, newKeyUseRequest(strings.Join(md.Get("user-agent"), " "), peerHost(ctx), info.FullMethod, strings.Join(md.Get("origin"), " "), strings.Join(md.Get("referer"), " ")))
 
 		return handler(ctx, req)
 	}
-}
-
-// extractGRPCKey reads the API key from x-spanbarn-api-key metadata or
-// Authorization: Bearer <key> metadata, whichever is present first.
-func extractGRPCKey(md metadata.MD) string {
-	if vals := md.Get("x-spanbarn-api-key"); len(vals) > 0 && vals[0] != "" {
-		return vals[0]
-	}
-	if vals := md.Get("authorization"); len(vals) > 0 {
-		return strings.TrimPrefix(vals[0], "Bearer ")
-	}
-	return ""
 }
 
 // grpcRecoveryInterceptor turns a handler panic into an Internal status and an
