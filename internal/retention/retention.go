@@ -166,14 +166,14 @@ type cycleCutoffs struct {
 func newCycleCutoffs(now time.Time, cfg Config) cycleCutoffs {
 	return cycleCutoffs{
 		now:         now,
-		interesting: now.Add(-time.Duration(cfg.InterestingRetentionHours) * time.Hour),
-		errors:      now.Add(-time.Duration(cfg.ErrorRetentionDays) * 24 * time.Hour),
-		exemplars:   now.Add(-time.Duration(cfg.ErrorExemplarDays) * 24 * time.Hour),
-		aggregates:  now.Add(-time.Duration(cfg.AggregateRetentionDays) * 24 * time.Hour),
-		metrics:     now.Add(-time.Duration(cfg.MetricsRetentionDays) * 24 * time.Hour),
-		logs:        now.Add(-time.Duration(cfg.LogRetentionHours) * time.Hour),
-		errorLogs:   now.Add(-time.Duration(cfg.ErrorLogRetentionDays) * 24 * time.Hour),
-		prompts:     now.Add(-time.Duration(cfg.PromptRetentionDays) * 24 * time.Hour),
+		interesting: winInteresting.cutoff(now, cfg),
+		errors:      winErrors.cutoff(now, cfg),
+		exemplars:   winExemplars.cutoff(now, cfg),
+		aggregates:  winAggregates.cutoff(now, cfg),
+		metrics:     winMetrics.cutoff(now, cfg),
+		logs:        winLogs.cutoff(now, cfg),
+		errorLogs:   winErrorLogs.cutoff(now, cfg),
+		prompts:     winPrompts.cutoff(now, cfg),
 	}
 }
 

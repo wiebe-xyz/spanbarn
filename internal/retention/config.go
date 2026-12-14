@@ -65,35 +65,12 @@ type Config struct {
 func DefaultConfig() Config { return Config{}.withDefaults() }
 
 func (c Config) withDefaults() Config {
-	for _, d := range []struct {
-		dst *int
-		val int
-	}{
-		{&c.InterestingRetentionHours, 48},
-		{&c.BoringRetentionMinutes, 30},
-		{&c.ErrorRetentionDays, 90},
-		{&c.ErrorExemplarDays, 30},
-		{&c.AggregateRetentionDays, 30},
-		{&c.MetricsRetentionDays, 7},
-		{&c.LogRetentionHours, 24},
-		{&c.ErrorLogRetentionDays, 30},
-		{&c.PromptRetentionDays, 30},
-		{&c.MetricRollupRetentionDays, 2},
-		{&c.HourlyRollupDays, 30},
-		{&c.DailyRollupDays, 365},
-		{&c.WeeklyRollupDays, 730},
-		{&c.SpanRollup5mHours, 72},
-		{&c.SpanRollupHourlyDays, 30},
-		{&c.SpanRollupDailyDays, 400},
-		{&c.SlowSampleTraces, 10},
-	} {
-		if *d.dst <= 0 {
-			*d.dst = d.val
+	for _, win := range windows {
+		if p := win.field(&c); *p <= 0 {
+			*p = win.def
 		}
 	}
-	// MonthlyRollupDays is deliberately absent: 0 means keep indefinitely, which
-	// is the point of a monthly tier. At ~1,500 series a month it costs about a
-	// megabyte a year.
+	// MonthlyRollupDays has def 0 in the window table: 0 means keep indefinitely.
 	if c.SlowThresholdUS <= 0 {
 		c.SlowThresholdUS = 500_000 // 500ms, the same as config's SPANBARN_SLOW_THRESHOLD_MS default
 	}
@@ -130,31 +107,9 @@ func (w *RetentionWorker) effectiveConfig() Config {
 		})
 	}
 
-	for _, o := range []struct {
-		key string
-		dst *int
-	}{
-		{"retention_interesting_hours", &cfg.InterestingRetentionHours},
-		{"retention_aggregated_days", &cfg.AggregateRetentionDays},
-		{"retention_error_days", &cfg.ErrorRetentionDays},
-		{"retention_error_exemplar_days", &cfg.ErrorExemplarDays},
-		{"boring_retention_minutes", &cfg.BoringRetentionMinutes},
-		{"metrics_retention_days", &cfg.MetricsRetentionDays},
-		{"log_retention_hours", &cfg.LogRetentionHours},
-		{"error_log_retention_days", &cfg.ErrorLogRetentionDays},
-		{"prompt_retention_days", &cfg.PromptRetentionDays},
-		{"metric_rollup_retention_days", &cfg.MetricRollupRetentionDays},
-		{"metric_rollup_hourly_days", &cfg.HourlyRollupDays},
-		{"metric_rollup_daily_days", &cfg.DailyRollupDays},
-		{"metric_rollup_weekly_days", &cfg.WeeklyRollupDays},
-		{"metric_rollup_monthly_days", &cfg.MonthlyRollupDays},
-		{"span_rollup_5m_hours", &cfg.SpanRollup5mHours},
-		{"span_rollup_hourly_days", &cfg.SpanRollupHourlyDays},
-		{"span_rollup_daily_days", &cfg.SpanRollupDailyDays},
-		{"retention_slow_sample_traces", &cfg.SlowSampleTraces},
-	} {
-		if n := w.settingInt(o.key); n > 0 {
-			*o.dst = n
+	for _, win := range windows {
+		if n := w.settingInt(win.setting); n > 0 {
+			*win.field(&cfg) = n
 		}
 	}
 	return cfg

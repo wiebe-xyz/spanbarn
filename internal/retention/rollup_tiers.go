@@ -10,18 +10,18 @@ import (
 // rollupTierWindow pairs a rollup tier with how long it is kept.
 type rollupTierWindow struct {
 	step  int64
-	days  int
+	span  time.Duration
 	label string
 }
 
 // rollupTierWindows lists the ladder newest-resolution first.
 func rollupTierWindows(cfg Config) []rollupTierWindow {
 	return []rollupTierWindow{
-		{step: tier.Step5m, days: cfg.MetricRollupRetentionDays, label: "5m"},
-		{step: tier.StepHour, days: cfg.HourlyRollupDays, label: "hourly"},
-		{step: tier.StepDay, days: cfg.DailyRollupDays, label: "daily"},
-		{step: tier.StepWeek, days: cfg.WeeklyRollupDays, label: "weekly"},
-		{step: tier.StepMonth, days: cfg.MonthlyRollupDays, label: "monthly"},
+		{step: tier.Step5m, span: winMetric5m.span(cfg), label: "5m"},
+		{step: tier.StepHour, span: winMetricHourly.span(cfg), label: "hourly"},
+		{step: tier.StepDay, span: winMetricDaily.span(cfg), label: "daily"},
+		{step: tier.StepWeek, span: winMetricWeekly.span(cfg), label: "weekly"},
+		{step: tier.StepMonth, span: winMetricMonthly.span(cfg), label: "monthly"},
 	}
 }
 
@@ -61,11 +61,11 @@ func (w *RetentionWorker) deleteRollupTiers(ctx context.Context, cfg Config, now
 		if total >= budget {
 			return total, true, nil // out of budget; the rest waits for the next cycle
 		}
-		if tier.days <= 0 {
+		if tier.span <= 0 {
 			continue // 0 means keep indefinitely, which is the monthly default
 		}
 
-		cutoff, ok, err := w.rollupCutoff(ctx, tier.step, now.Add(-time.Duration(tier.days)*24*time.Hour))
+		cutoff, ok, err := w.rollupCutoff(ctx, tier.step, now.Add(-tier.span))
 		if err != nil {
 			return total, backlog, err
 		}

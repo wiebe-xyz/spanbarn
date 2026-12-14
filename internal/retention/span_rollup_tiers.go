@@ -19,9 +19,9 @@ func spanRollupTierWindows(cfg Config) []struct {
 		window time.Duration
 		label  string
 	}{
-		{tier.Step5m, time.Duration(cfg.SpanRollup5mHours) * time.Hour, "span 5m"},
-		{tier.StepHour, time.Duration(cfg.SpanRollupHourlyDays) * 24 * time.Hour, "span hourly"},
-		{tier.StepDay, time.Duration(cfg.SpanRollupDailyDays) * 24 * time.Hour, "span daily"},
+		{tier.Step5m, winSpan5m.span(cfg), "span 5m"},
+		{tier.StepHour, winSpanHourly.span(cfg), "span hourly"},
+		{tier.StepDay, winSpanDaily.span(cfg), "span daily"},
 	}
 }
 

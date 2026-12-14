@@ -104,25 +104,21 @@ func (t Tier) Apply(cfg Config) Config {
 	if f >= 1 {
 		return cfg
 	}
-	cfg.InterestingRetentionHours = scale(cfg.InterestingRetentionHours, f, 1)
-	cfg.BoringRetentionMinutes = scale(cfg.BoringRetentionMinutes, f, 5)
-	cfg.MetricsRetentionDays = scale(cfg.MetricsRetentionDays, f, 1)
-	cfg.LogRetentionHours = scale(cfg.LogRetentionHours, f, 1)
-	// Only the 5-minute rollup tier shortens. It is raw telemetry, it is where
-	// metric cardinality actually costs disk, and the compactor has already
-	// summarised everything older into the hourly tier and beyond — so this
-	// gives up resolution, not history. The coarse tiers are left alone for the
-	// same reason aggregates and error samples are: they are what survives an
-	// incident, and a year of them is smaller than a day of the 5-minute tier.
-	cfg.MetricRollupRetentionDays = scale(cfg.MetricRollupRetentionDays, f, 1)
-	// The 5-minute span rollup tier shortens for the same reason; its hours
-	// are already compacted into the hourly tier.
-	cfg.SpanRollup5mHours = scale(cfg.SpanRollup5mHours, f, 6)
-	// Prompt records shorten too. They are raw payloads (full prompt and
-	// response bodies, several KB a row), and before they had a window at all
-	// they grew to the largest table in production while this ladder cut traces
-	// to a few hours around them.
-	cfg.PromptRetentionDays = scale(cfg.PromptRetentionDays, f, 1)
+	// Only the windows with a floor shorten, and they are marked in windows. The
+	// 5-minute metric and span rollup tiers are among them: they are raw
+	// telemetry, where cardinality actually costs disk, and the compactor has
+	// already summarised their hours into the coarser tiers, so this gives up
+	// resolution and not history. The coarse tiers stay for the same reason as
+	// aggregates and error samples. Prompt records shorten too: they are raw
+	// payloads, several KB a row, and before they had a window at all they grew
+	// to the largest table in production while this ladder cut traces around
+	// them.
+	for _, win := range windows {
+		if win.floor > 0 {
+			p := win.field(&cfg)
+			*p = scale(*p, f, win.floor)
+		}
+	}
 	return cfg
 }
 

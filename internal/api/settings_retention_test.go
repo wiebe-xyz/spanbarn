@@ -1,6 +1,10 @@
 package api
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/wiebe-xyz/spanbarn/internal/retention"
+)
 
 func TestIsAllowedSettingKeyRetention(t *testing.T) {
 	allowed := []string{
@@ -23,6 +27,16 @@ func TestIsAllowedSettingKeyRetention(t *testing.T) {
 	for _, k := range denied {
 		if isAllowedSettingKey(k) {
 			t.Errorf("%q should NOT be an allowed setting key", k)
+		}
+	}
+}
+
+// Every window the retention worker reads from the settings table is a key the
+// settings API accepts, so no window is configurable in one place only.
+func TestEveryRetentionWindowSettingIsWritable(t *testing.T) {
+	for _, k := range retention.WindowSettingKeys() {
+		if !isAllowedSettingKey(k) {
+			t.Errorf("retention reads setting %q but the settings API refuses to write it", k)
 		}
 	}
 }
