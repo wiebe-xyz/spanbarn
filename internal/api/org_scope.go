@@ -28,6 +28,42 @@ func listsOrganization(organizationIDs, org string) bool {
 	return false
 }
 
+// foreignCaller returns the caller when it is signed in to an organization
+// other than the owner's, and nil for every other request: no recorded caller
+// or organization (API keys, local sessions, sessions from before the claim was
+// parsed), no OIDC client wired, or the owner organization.
+func foreignCaller(r *http.Request, oidcFn func() *auth.OIDCClient) *callerInfo {
+	c, _ := r.Context().Value(ctxCaller).(*callerInfo)
+	if c == nil || c.org == "" || oidcFn == nil {
+		return nil
+	}
+	oc := oidcFn()
+	if oc == nil || c.org == oc.OwnerOrganization() {
+		return nil
+	}
+	return c
+}
+
+// ownerOnly refuses a signed-in caller from an organization other than the
+// owner's. It guards the routes that authenticate by session alone (settings,
+// stats, boards, saved queries, trace exclusions, export, SLOs, calculated
+// fields, web vitals, live tail, pinned traces, the setup guide, browser
+// telemetry and alerts). Their handlers either read across every project or
+// have no project parameter, so the project check of withOrganizationScope has
+// nothing to hold on to. It runs inside the session middleware, which records
+// the caller's organization.
+func ownerOnly(oidcFn func() *auth.OIDCClient) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if foreignCaller(r, oidcFn) != nil {
+				writeError(w, http.StatusForbidden, oidcAccessDenied, "")
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
 // withOrganizationScope limits a signed-in caller from an organization other
 // than the owner's (#557). Such a caller reads only: it must name a project
 // that lists its organization, may list the projects that do, and cannot reach
@@ -37,13 +73,8 @@ func listsOrganization(organizationIDs, org string) bool {
 func withOrganizationScope(projects projectLookup, oidcFn func() *auth.OIDCClient) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			c, _ := r.Context().Value(ctxCaller).(*callerInfo)
-			if c == nil || c.org == "" || oidcFn == nil {
-				next.ServeHTTP(w, r)
-				return
-			}
-			oc := oidcFn()
-			if oc == nil || c.org == oc.OwnerOrganization() {
+			c := foreignCaller(r, oidcFn)
+			if c == nil {
 				next.ServeHTTP(w, r)
 				return
 			}

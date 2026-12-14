@@ -10,27 +10,33 @@ import (
 
 // routeEnv carries the middleware shared by the route groups.
 type routeEnv struct {
-	rl          *RateLimiter
-	ingestRL    func(http.Handler) http.Handler
-	apiRL       func(http.Handler) http.Handler
-	sessionAuth func(http.Handler) http.Handler
-	alertAuth   func(http.Handler) http.Handler
-	readAuth    func(http.Handler) http.Handler
-	ingestAuth  func(http.Handler) http.Handler
-	otlpAuth    func(http.Handler) http.Handler
+	rl       *RateLimiter
+	ingestRL func(http.Handler) http.Handler
+	apiRL    func(http.Handler) http.Handler
+	// sessionAuth admits a session of the owner organization (or one with no
+	// organization). identityAuth admits any session, for the routes that only
+	// answer about the caller itself.
+	sessionAuth  func(http.Handler) http.Handler
+	identityAuth func(http.Handler) http.Handler
+	alertAuth    func(http.Handler) http.Handler
+	readAuth     func(http.Handler) http.Handler
+	ingestAuth   func(http.Handler) http.Handler
+	otlpAuth     func(http.Handler) http.Handler
 }
 
 // registerRoutes sets up all HTTP routes on the server's mux.
 func (s *Server) registerRoutes() {
 	rl := s.rateLimiter
 	env := &routeEnv{
-		rl:          rl,
-		ingestRL:    RateLimitMiddleware(rl, "ingest"),
-		apiRL:       RateLimitMiddleware(rl, "api"),
-		sessionAuth: SessionMiddleware(s.sessions),
-		alertAuth:   SessionOrOwnerToken(s.sessions, s.oidcClient),
-		readAuth:    s.readAuthMiddleware(),
+		rl:        rl,
+		ingestRL:  RateLimitMiddleware(rl, "ingest"),
+		apiRL:     RateLimitMiddleware(rl, "api"),
+		alertAuth: SessionOrOwnerToken(s.sessions, s.oidcClient),
+		readAuth:  s.readAuthMiddleware(),
 	}
+	env.identityAuth = SessionMiddleware(s.sessions)
+	owner := ownerOnly(s.oidcClient)
+	env.sessionAuth = func(h http.Handler) http.Handler { return env.identityAuth(owner(h)) }
 	env.ingestAuth, env.otlpAuth = s.ingestAuthMiddleware()
 
 	s.registerPublicRoutes(env)
@@ -72,7 +78,7 @@ func (s *Server) registerPublicRoutes(env *routeEnv) {
 	// name so the SPA can show it in the profile chip without a cross-origin
 	// request to IamBarn.
 	if s.requires(depSessions) {
-		s.mux.Handle("/api/v1/me", env.apiRL(env.sessionAuth(http.HandlerFunc(s.handleMe))))
+		s.mux.Handle("/api/v1/me", env.apiRL(env.identityAuth(http.HandlerFunc(s.handleMe))))
 	}
 
 	// IamBarn proxy — session auth required when OIDC is configured. Forwards
@@ -83,7 +89,7 @@ func (s *Server) registerPublicRoutes(env *routeEnv) {
 	// not configured. (SetOIDCClient runs after registerRoutes, so we cannot
 	// gate registration on s.oidc != nil here.)
 	if s.requires(depSessions) {
-		s.mux.Handle("/api/iam-proxy/", env.sessionAuth(http.HandlerFunc(s.handleIAMProxy)))
+		s.mux.Handle("/api/iam-proxy/", env.identityAuth(http.HandlerFunc(s.handleIAMProxy)))
 	}
 
 	// IAMBarn theme manifest — public, no auth, no redirects. Served at the
