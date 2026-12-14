@@ -13,7 +13,7 @@ import (
 // newest N non-error traces). Both only ever shorten retention; absent/≤0 keys
 // are skipped. Returns the total traces evicted across all projects.
 func (w *RetentionWorker) evictPerProjectCaps(ctx context.Context, now time.Time) (int64, error) {
-	pids, err := w.repo.ListProjectIDs()
+	pids, err := w.phases.caps.ListProjectIDs()
 	if err != nil {
 		return 0, err
 	}
@@ -23,19 +23,19 @@ func (w *RetentionWorker) evictPerProjectCaps(ctx context.Context, now time.Time
 			return total, err
 		}
 		if h := w.settingInt(fmt.Sprintf("retention.max_hours.project.%d", pid)); h > 0 {
-			n, err := w.repo.EvictProjectTracesOlderThan(ctx, pid, now.Add(-time.Duration(h)*time.Hour))
+			n, err := w.phases.caps.EvictProjectTracesOlderThan(ctx, pid, now.Add(-time.Duration(h)*time.Hour))
 			if err != nil {
 				return total, err
 			}
 			total += n
 		}
 		if maxN := w.settingInt(fmt.Sprintf("retention.max_traces.project.%d", pid)); maxN > 0 {
-			cutoff, ok, err := w.repo.ProjectNonErrorTraceCountCutoff(ctx, pid, maxN)
+			cutoff, ok, err := w.phases.caps.ProjectNonErrorTraceCountCutoff(ctx, pid, maxN)
 			if err != nil {
 				return total, err
 			}
 			if ok {
-				n, err := w.repo.EvictProjectTracesOlderThan(ctx, pid, cutoff)
+				n, err := w.phases.caps.EvictProjectTracesOlderThan(ctx, pid, cutoff)
 				if err != nil {
 					return total, err
 				}
@@ -49,7 +49,7 @@ func (w *RetentionWorker) evictPerProjectCaps(ctx context.Context, now time.Time
 // settingInt reads a positive int from the settings table, returning 0 when the
 // key is absent, empty, unparseable, or non-positive.
 func (w *RetentionWorker) settingInt(key string) int {
-	v, err := w.repo.GetSetting(key)
+	v, err := w.phases.caps.GetSetting(key)
 	if err != nil || v == "" {
 		return 0
 	}
@@ -76,7 +76,7 @@ func (w *RetentionWorker) evictProjectLogs(ctx context.Context, now time.Time) (
 	if !ok {
 		return 0, nil
 	}
-	pids, err := w.repo.ListProjectIDs()
+	pids, err := w.phases.caps.ListProjectIDs()
 	if err != nil {
 		return 0, err
 	}

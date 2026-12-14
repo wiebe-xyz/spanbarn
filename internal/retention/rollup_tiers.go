@@ -98,7 +98,7 @@ func (w *RetentionWorker) rollupCutoff(ctx context.Context, step int64, windowCu
 	if step == tier.StepMonth {
 		return windowCutoff, true, nil
 	}
-	through, ok, err := w.repo.MetricRollupWatermark(ctx, step)
+	through, ok, err := w.phases.rollups.MetricRollupWatermark(ctx, step)
 	if err != nil {
 		return time.Time{}, false, err
 	}
@@ -119,7 +119,7 @@ func (w *RetentionWorker) deleteRollupTier(ctx context.Context, step int64, cuto
 		return 0, true, nil
 	}
 	if step == tier.Step5m {
-		return w.repo.DeleteMetricRollupsOlderThanLimited(ctx, cutoff, budget)
+		return w.phases.rollups.DeleteMetricRollupsOlderThanLimited(ctx, cutoff, budget)
 	}
-	return w.repo.DeleteCoarseRollupsOlderThanLimited(ctx, step, cutoff, budget)
+	return w.phases.rollups.DeleteCoarseRollupsOlderThanLimited(ctx, step, cutoff, budget)
 }
