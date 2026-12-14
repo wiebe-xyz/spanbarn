@@ -314,3 +314,74 @@ func (s *QueryService) withSavedExclusions(filter TraceSearchFilter) []string {
 	}
 	return excluded
 }
+
+// TraceSummary holds a summary of a single trace for listing.
+type TraceSummary struct {
+	TraceID      string    `json:"traceId"`
+	RootSpanName string    `json:"rootSpanName"`
+	RootService  string    `json:"rootService"`
+	DurationUs   int64     `json:"durationUs"`
+	SpanCount    int       `json:"spanCount"`
+	Status       string    `json:"status"`
+	StartTime    time.Time `json:"startTime"`
+	RootModel    string    `json:"rootModel,omitempty"`
+	PromptCount  int       `json:"promptCount,omitempty"`
+	// HasRoot is null while the summary's structure is not computed yet (rows
+	// from before the lazy backfill reached them). RootSpanName is empty when
+	// HasRoot is false.
+	HasRoot *bool `json:"hasRoot"`
+	// OrphanCount is the number of spans whose parent is absent from the trace.
+	OrphanCount int `json:"orphanCount"`
+	// SpansAvailable is false when retention evicted every span of the trace:
+	// the summary still lists, and the trace detail answers 404.
+	SpansAvailable bool `json:"spansAvailable"`
+}
+
+// TraceDetail holds a full trace with all its spans.
+//
+// Spans is capped at MaxTraceDetailSpans and at maxTraceDetailBytes of
+// attributes and events; when a trace exceeds a cap the response includes the
+// first spans that fit (by start_time_us)
+// and sets Truncated=true with TotalSpans set to the real count so the UI
+// can show "showing N of M spans".
+type TraceDetail struct {
+	TraceID    string            `json:"traceId"`
+	Spans      []repository.Span `json:"spans"`
+	DurationUs int64             `json:"durationUs"`
+	Service    string            `json:"service"`
+	Name       string            `json:"name"`
+	TotalSpans int               `json:"totalSpans"`
+	Truncated  bool              `json:"truncated,omitempty"`
+}
+
+// MaxTraceDetailSpans bounds a single trace-detail response. Picked because
+// past this point the UI's flat list becomes the bottleneck, not the API,
+// and the JSON payload grows into the multi-MB range.
+const MaxTraceDetailSpans = 2000
+
+// maxTraceDetailBytes bounds the attributes and events a trace detail loads,
+// so spans with large bodies cannot grow one request without limit.
+const maxTraceDetailBytes = 32 << 20
+
+// TraceGroupSummary holds aggregated metrics for a group of traces sharing the same root operation.
+type TraceGroupSummary struct {
+	Operation string `json:"operation"`
+	Service   string `json:"service"`
+	Count     int64  `json:"count"`
+	LatencyStats
+	// Set for status=error only: the newest trace of the group, and the span
+	// operations that errored in its traces.
+	ExampleTraceID  string           `json:"exampleTraceId,omitempty"`
+	ErrorOperations []ErrorOperation `json:"errorOperations,omitempty"`
+	// Source is SourceRollups when the counts are the root spans the writer
+	// received, SourceSpans when they come from the stored root spans.
+	Source string `json:"source"`
+}
+
+// ErrorOperation is a span operation that errored inside a trace group.
+type ErrorOperation struct {
+	Operation      string `json:"operation"`
+	Service        string `json:"service"`
+	Traces         int64  `json:"traces"`
+	ExampleTraceID string `json:"exampleTraceId"`
+}

@@ -414,3 +414,33 @@ func timeseriesBuckets(byBucket map[time.Time]*aggStats) []TimeseriesBucket {
 	})
 	return result
 }
+
+// ServiceSummary holds aggregated metrics for a single service.
+type ServiceSummary struct {
+	Service   string `json:"service"`
+	SpanCount int64  `json:"spanCount"`
+	LatencyStats
+	// Source is SourceRollups or SourceAggregates.
+	Source string `json:"source"`
+}
+
+// OperationSummary holds aggregated metrics for a single operation.
+type OperationSummary struct {
+	Operation string `json:"operation"`
+	Resource  string `json:"resource"`
+	Kind      string `json:"kind"`
+	SpanCount int64  `json:"spanCount"`
+	LatencyStats
+}
+
+// TimeseriesBucket holds metrics for one time bucket.
+type TimeseriesBucket struct {
+	Bucket     time.Time `json:"bucket"`
+	Count      int64     `json:"count"`
+	ErrorCount int64     `json:"errorCount"`
+	P50Us      int64     `json:"p50Us"`
+	P95Us      int64     `json:"p95Us"`
+	P99Us      int64     `json:"p99Us"`
+	// Source is SourceRollups or SourceAggregates.
+	Source string `json:"source"`
+}

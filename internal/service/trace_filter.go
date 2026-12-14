@@ -3,7 +3,9 @@ package service
 import (
 	"fmt"
 	"strings"
+	"time"
 
+	"github.com/wiebe-xyz/spanbarn/internal/filter"
 	"github.com/wiebe-xyz/spanbarn/internal/repository"
 )
 
@@ -34,4 +36,31 @@ func (f TraceSearchFilter) cacheKey(env string, excluded []string) string {
 	sf := f.toSpanFilter(excluded)
 	return fmt.Sprintf("tracegroups:%d:%q:%q:%d:%q:%d:%d:%q", sf.ProjectID, sf.Service, sf.Status,
 		sf.MinDuration, strings.Join(sf.ExcludeOperations, ","), sf.From.Unix(), sf.To.Unix(), env)
+}
+
+// TraceSearchFilter holds parameters for searching traces.
+type TraceSearchFilter struct {
+	ProjectID         int64
+	Service           string
+	Operation         string
+	Status            string
+	MinDurationUs     int64
+	MinSpans          int
+	RootOnly          bool
+	SortErrorsFirst   bool
+	ExcludeOperations []string
+	// HasRoot keeps only traces with (true) or without (false) a root span.
+	HasRoot *bool
+	// HasOrphans keeps only traces with at least one orphan span.
+	HasOrphans bool
+	// Environment selects one environment's spans; production also selects the
+	// spans that name none. "" reads every environment. ListTraceGroups fills it
+	// from the context's environment scope.
+	Environment string
+	// Expr keeps traces holding a span that matches the filter model. Needs From.
+	Expr   *filter.Expr
+	From   time.Time
+	To     time.Time
+	Limit  int
+	Offset int
 }

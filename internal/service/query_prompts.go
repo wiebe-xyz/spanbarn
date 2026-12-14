@@ -99,3 +99,30 @@ func summarizePrompts(groups []repository.PromptGroup) []PromptSummary {
 	}
 	return result
 }
+
+// maxPromptDetailBytes bounds the prompt and response text of one prompt
+// detail response, which lists up to 500 calls (#641).
+const maxPromptDetailBytes = 32 << 20
+
+// PromptSummary holds aggregated metrics for a single prompt operation.
+type PromptSummary struct {
+	Name        string `json:"name"`
+	GenAISystem string `json:"genAiSystem"`
+	Model       string `json:"model"`
+	Service     string `json:"service"`
+	// CallCount is the calls the stored records stand for and StoredCount the
+	// records themselves. They differ when sampling dropped calls in the range,
+	// so a CallCount above StoredCount is an estimate.
+	CallCount   int64 `json:"callCount"`
+	StoredCount int64 `json:"storedCount"`
+	LatencyStats
+	TotalTimeUs  int64   `json:"totalTimeUs"`
+	InputTokens  int64   `json:"inputTokens"`
+	OutputTokens int64   `json:"outputTokens"`
+	TotalCostUSD float64 `json:"totalCostUsd"`
+	// WindowLostSpans is the spans of this project the span ledger counts as
+	// lost before storage in the range, across all its operations. A lost span
+	// leaves no stored record, so CallCount and StoredCount cannot show it.
+	// Absent for a read over all projects or when the ledger read failed.
+	WindowLostSpans *int64 `json:"windowLostSpans,omitempty"`
+}
