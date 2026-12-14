@@ -53,35 +53,23 @@ type dependencyKey struct {
 	targetType string
 }
 
-type dependencyStats struct {
-	count      int64
-	errorCount int64
-	weights    repository.SpanWeights
-	durations  []int64
-}
-
 // dependencyAggregator collects call statistics per dependency target.
 type dependencyAggregator struct {
-	byDep map[dependencyKey]*dependencyStats
+	byDep map[dependencyKey]*callSample
 }
 
 func newDependencyAggregator() *dependencyAggregator {
-	return &dependencyAggregator{byDep: make(map[dependencyKey]*dependencyStats)}
+	return &dependencyAggregator{byDep: make(map[dependencyKey]*callSample)}
 }
 
 func (a *dependencyAggregator) add(target, targetType string, sp repository.Span) {
 	k := dependencyKey{target, targetType}
 	st, ok := a.byDep[k]
 	if !ok {
-		st = &dependencyStats{}
+		st = &callSample{}
 		a.byDep[k] = st
 	}
-	st.count++
-	st.weights.Add(sp.SampleWeight)
-	if sp.Status == "error" {
-		st.errorCount++
-	}
-	st.durations = append(st.durations, sp.DurationUs)
+	st.add(sp)
 }
 
 // addCalls counts every call the spans show towards its target.
@@ -97,21 +85,16 @@ func (a *dependencyAggregator) addCalls(spans []repository.Span) {
 func (a *dependencyAggregator) summaries(sampleRate float64) []DependencySummary {
 	result := make([]DependencySummary, 0, len(a.byDep))
 	for k, st := range a.byDep {
-		effective := estimateSpans(st.count, st.errorCount, st.weights, sampleRate)
-		var errorRate float64
-		if effective > 0 {
-			errorRate = float64(st.errorCount) / float64(effective)
-		}
-		p50, p95, p99 := computePercentiles(st.durations)
+		f := st.figures(sampleRate)
 		result = append(result, DependencySummary{
 			Target:     k.target,
 			TargetType: k.targetType,
-			CallCount:  effective,
-			ErrorCount: st.errorCount,
-			ErrorRate:  errorRate,
-			P50Us:      p50,
-			P95Us:      p95,
-			P99Us:      p99,
+			CallCount:  f.calls,
+			ErrorCount: f.errors,
+			ErrorRate:  f.errorRate,
+			P50Us:      f.p50,
+			P95Us:      f.p95,
+			P99Us:      f.p99,
 			Source:     SourceSpans,
 		})
 	}
