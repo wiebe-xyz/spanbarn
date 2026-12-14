@@ -41,21 +41,7 @@ func otlpToLogRecords(req *collectorlogspb.ExportLogsServiceRequest, projectID i
 			for _, lr := range sl.GetLogRecords() {
 				logAttrs := kvListToMap(lr.GetAttributes())
 
-				merged := make(map[string]any, len(resourceAttrs)+len(scopeAttrs)+len(logAttrs))
-				for k, v := range resourceAttrs {
-					merged[k] = v
-				}
-				for k, v := range scopeAttrs {
-					merged[k] = v
-				}
-				for k, v := range logAttrs {
-					merged[k] = v
-				}
-
-				var attrsJSON json.RawMessage
-				if len(merged) > 0 {
-					attrsJSON, _ = json.Marshal(merged)
-				}
+				attrsJSON := mergeAttrsJSON(resourceAttrs, scopeAttrs, logAttrs)
 
 				rec := model.LogRecord{
 					ProjectID:            projectID,

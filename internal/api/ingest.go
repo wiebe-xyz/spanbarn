@@ -66,12 +66,7 @@ func (s *Server) handleIngest(w http.ResponseWriter, r *http.Request) {
 			Events:       sp.Events,
 		}
 
-		// Extract resource from attributes if not provided.
-		if rec.Resource == "" && len(sp.Attributes) > 0 {
-			rec.Resource = extractResource(sp.Name, sp.Attributes)
-		}
-
-		collapseSpanParams(&rec)
+		finishSpanRecord(&rec)
 
 		records = append(records, rec)
 	}
@@ -133,6 +128,16 @@ func normalizeStatus(status string) string {
 		return "unset"
 	}
 	return status
+}
+
+// finishSpanRecord completes a span record built from a client request, the
+// same way for the JSON API and for OTLP: it derives the resource from the
+// attributes when the client sent none, then collapses the parameter lists.
+func finishSpanRecord(rec *model.SpanRecord) {
+	if rec.Resource == "" && len(rec.Attributes) > 0 {
+		rec.Resource = extractResource(rec.Name, rec.Attributes)
+	}
+	collapseSpanParams(rec)
 }
 
 // collapseSpanParams collapses variable-length bind-placeholder lists (e.g.

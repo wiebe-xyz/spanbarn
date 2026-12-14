@@ -68,21 +68,7 @@ type metricBase struct {
 }
 
 func (b metricBase) mergeAttrs(dpAttrs map[string]any) json.RawMessage {
-	merged := make(map[string]any, len(b.resourceAttrs)+len(b.scopeAttrs)+len(dpAttrs))
-	for k, v := range b.resourceAttrs {
-		merged[k] = v
-	}
-	for k, v := range b.scopeAttrs {
-		merged[k] = v
-	}
-	for k, v := range dpAttrs {
-		merged[k] = v
-	}
-	if len(merged) == 0 {
-		return nil
-	}
-	raw, _ := json.Marshal(merged)
-	return raw
+	return mergeAttrsJSON(b.resourceAttrs, b.scopeAttrs, dpAttrs)
 }
 
 func (b metricBase) convertMetric(m *metricspb.Metric) []model.MetricRecord {

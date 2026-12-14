@@ -124,21 +124,7 @@ func otlpToSpanRecords(req *collectorpb.ExportTraceServiceRequest, projectID int
 				spanAttrs := kvListToMap(span.GetAttributes())
 
 				// Merge attributes: resource < scope < span (span wins).
-				merged := make(map[string]any)
-				for k, v := range resourceAttrs {
-					merged[k] = v
-				}
-				for k, v := range scopeAttrs {
-					merged[k] = v
-				}
-				for k, v := range spanAttrs {
-					merged[k] = v
-				}
-
-				var attrsJSON json.RawMessage
-				if len(merged) > 0 {
-					attrsJSON, _ = json.Marshal(merged)
-				}
+				attrsJSON := mergeAttrsJSON(resourceAttrs, scopeAttrs, spanAttrs)
 
 				var eventsJSON json.RawMessage
 				if len(span.GetEvents()) > 0 {
@@ -160,13 +146,7 @@ func otlpToSpanRecords(req *collectorpb.ExportTraceServiceRequest, projectID int
 					Events:       eventsJSON,
 				}
 
-				// Extract resource from merged attributes.
-				if len(merged) > 0 {
-					raw, _ := json.Marshal(merged)
-					rec.Resource = extractResource(rec.Name, raw)
-				}
-
-				collapseSpanParams(&rec)
+				finishSpanRecord(&rec)
 
 				records = append(records, rec)
 			}

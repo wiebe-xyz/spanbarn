@@ -2,6 +2,7 @@ package api
 
 import (
 	"compress/gzip"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -105,4 +106,25 @@ func writeOTLPResponse(w http.ResponseWriter, r *http.Request, resp proto.Messag
 	w.WriteHeader(http.StatusOK)
 	data, _ := proto.Marshal(resp)
 	_, _ = w.Write(data)
+}
+
+// mergeAttrsJSON merges attribute layers, later layers winning (resource <
+// scope < record), and returns them as JSON. It returns nil when no layer holds
+// an attribute, so a record without attributes stores none.
+func mergeAttrsJSON(layers ...map[string]any) json.RawMessage {
+	size := 0
+	for _, l := range layers {
+		size += len(l)
+	}
+	if size == 0 {
+		return nil
+	}
+	merged := make(map[string]any, size)
+	for _, l := range layers {
+		for k, v := range l {
+			merged[k] = v
+		}
+	}
+	raw, _ := json.Marshal(merged)
+	return raw
 }
