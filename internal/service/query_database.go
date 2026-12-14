@@ -50,28 +50,8 @@ func (s *QueryService) ListDatabaseQueries(ctx context.Context, projectID int64,
 		byPattern := make(map[string]*queryStats)
 
 		for _, sp := range spans {
-			if sp.Kind != "client" && sp.Kind != "CLIENT" {
-				continue
-			}
-
-			attrs := parseAttrs(sp.Attributes)
-			if attrs == nil {
-				continue
-			}
-
-			dbSystem, _ := deptarget.StringAttr(attrs, "db.system")
-			if dbSystem == "" {
-				continue
-			}
-
-			statement, _ := deptarget.StringAttr(attrs, "db.statement")
-			var pattern string
-			if statement != "" {
-				pattern = NormalizeSQL(statement)
-			} else {
-				pattern = strings.ToLower(sp.Name)
-			}
-			if pattern == "" {
+			pattern, attrs, ok := databaseQueryPattern(sp)
+			if !ok {
 				continue
 			}
 
@@ -79,10 +59,11 @@ func (s *QueryService) ListDatabaseQueries(ctx context.Context, projectID int64,
 			if operation == "" {
 				operation = extractSQLOperation(pattern)
 			}
+			dbSystem, _ := deptarget.StringAttr(attrs, "db.system")
 			dbName, _ := deptarget.StringAttr(attrs, "db.name")
 
-			st, ok := byPattern[pattern]
-			if !ok {
+			st, seen := byPattern[pattern]
+			if !seen {
 				st = &queryStats{
 					operation: strings.ToUpper(operation),
 					dbSystem:  dbSystem,
@@ -196,25 +177,38 @@ func (s *QueryService) GetDatabaseQuerySpans(ctx context.Context, projectID int6
 	return result, nil
 }
 
-// matchDatabaseQuerySpan reports whether sp is a database client span whose
-// normalized statement (or lowercased name without a statement) equals pattern,
-// and returns the error message the span carries, if any.
-func matchDatabaseQuerySpan(sp repository.Span, pattern string) (errorMessage string, ok bool) {
+// databaseQueryPattern is the one test of what counts as a database query span
+// and which pattern it belongs to. The list groups by it and the detail read
+// matches on it, so a pattern in the list finds the same spans in the detail.
+// A span counts when it is a client span with db.system and a non-empty
+// pattern: the normalized db.statement, or the lowercased span name when the
+// span has no statement. It returns the parsed attributes for the caller.
+func databaseQueryPattern(sp repository.Span) (pattern string, attrs map[string]any, ok bool) {
 	if !deptarget.IsClientKind(sp.Kind) {
-		return "", false
+		return "", nil, false
 	}
-	attrs := parseAttrs(sp.Attributes)
+	attrs = parseAttrs(sp.Attributes)
 	if attrs == nil {
-		return "", false
+		return "", nil, false
 	}
 	if dbSystem, _ := deptarget.StringAttr(attrs, "db.system"); dbSystem == "" {
-		return "", false
+		return "", nil, false
 	}
-	p := strings.ToLower(sp.Name)
+	pattern = strings.ToLower(sp.Name)
 	if statement, _ := deptarget.StringAttr(attrs, "db.statement"); statement != "" {
-		p = NormalizeSQL(statement)
+		pattern = NormalizeSQL(statement)
 	}
-	if p != pattern {
+	if pattern == "" {
+		return "", nil, false
+	}
+	return pattern, attrs, true
+}
+
+// matchDatabaseQuerySpan reports whether sp is a database query span of the
+// given pattern, and returns the error message the span carries, if any.
+func matchDatabaseQuerySpan(sp repository.Span, pattern string) (errorMessage string, ok bool) {
+	p, attrs, ok := databaseQueryPattern(sp)
+	if !ok || p != pattern {
 		return "", false
 	}
 	return firstStringAttr(attrs, "exception.message", "error.message", "db.error.message"), true
