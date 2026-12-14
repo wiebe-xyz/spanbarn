@@ -248,6 +248,7 @@ func (s *Server) registerTraceQueryRoutes(env *routeEnv) {
 		{"/api/v1/analyze", read, cache60, http.HandlerFunc(qh.handleAnalyze)},
 		{"/api/v1/analyze/series", read, cache60, http.HandlerFunc(qh.handleAnalyzeSeries)},
 		{"/api/v1/dependencies", read, cache60, http.HandlerFunc(qh.handleDependencies)},
+		{"/api/v1/dependencies/traces", read, cache60, http.HandlerFunc(qh.handleDependencyTraces)},
 		{"/api/v1/database", read, cache60, http.HandlerFunc(qh.handleDatabaseQueries)},
 		{"/api/v1/database/detail", read, nil, http.HandlerFunc(qh.handleDatabaseQueryDetail)},
 		{"/api/v1/prompts", read, cache60, http.HandlerFunc(qh.handlePrompts)},
