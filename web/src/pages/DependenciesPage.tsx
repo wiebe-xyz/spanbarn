@@ -11,6 +11,7 @@ import { DependencyDetailPanel } from './DependencyDetailPage'
 import { useTimeRange } from '../contexts/useTimeRange'
 import { CoverageNote } from '../components/CoverageNote'
 import { SourceLabel } from '../components/SourceLabel'
+import { sourceOf } from '../utils/dataSource'
 import { useRangeQuery } from '../utils/useRangeQuery'
 import { useSortableRows } from '../utils/useSortableRows'
 
@@ -94,7 +95,7 @@ export function DependenciesPage(): ReactElement {
                 Type{sortIndicator('targetType')}
               </th>
               <th style={headerStyle()} onClick={() => handleSort('callCount')}>
-                Calls{sortIndicator('callCount')} <SourceLabel source={dependencies[0]?.source} />
+                Calls{sortIndicator('callCount')} <SourceLabel source={sourceOf(dependencies)} />
               </th>
               <th style={headerStyle()} onClick={() => handleSort('errorCount')}>
                 Errors{sortIndicator('errorCount')}

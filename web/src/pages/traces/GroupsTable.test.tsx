@@ -15,6 +15,26 @@ const group = (over: Partial<TraceGroupSummary>): TraceGroupSummary => ({
   ...over,
 })
 
+describe('GroupsTable source label', () => {
+  const render2 = (groups: TraceGroupSummary[]) =>
+    render(<GroupsTable groups={groups} loading={false} onOpen={vi.fn()} onExclude={vi.fn()} />)
+
+  it('labels nothing for an empty result', () => {
+    render2([])
+    expect(screen.queryByTestId('source-label')).toBeNull()
+  })
+
+  it('reads the source from every row, not the first', () => {
+    render2([group({}), group({ operation: 'GET /two', source: 'spans' })])
+    expect(screen.getByTestId('source-label')).toHaveTextContent('stored spans')
+  })
+
+  it('says mixed when the rows come from different stores', () => {
+    render2([group({ source: 'rollups' }), group({ operation: 'GET /two', source: 'spans' })])
+    expect(screen.getByTestId('source-label')).toHaveTextContent('mixed sources')
+  })
+})
+
 describe('GroupsTable', () => {
   it('shows the loading row instead of the groups while loading', () => {
     render(<GroupsTable groups={[group({})]} loading onOpen={vi.fn()} onExclude={vi.fn()} />)
