@@ -150,3 +150,30 @@ func sortServiceMap(m *ServiceMap) {
 		return m.Edges[i].CallCount > m.Edges[j].CallCount
 	})
 }
+
+// ServiceMapNode holds a service in the service map.
+type ServiceMapNode struct {
+	ID         string  `json:"id"`
+	SpanCount  int64   `json:"spanCount"`
+	ErrorCount int64   `json:"errorCount"`
+	ErrorRate  float64 `json:"errorRate"`
+}
+
+// ServiceMapEdge holds a connection between two services.
+type ServiceMapEdge struct {
+	Source     string  `json:"source"`
+	Target     string  `json:"target"`
+	TargetType string  `json:"targetType"`
+	CallCount  int64   `json:"callCount"`
+	ErrorCount int64   `json:"errorCount"`
+	ErrorRate  float64 `json:"errorRate"`
+}
+
+// ServiceMap holds the full service topology.
+type ServiceMap struct {
+	Nodes []ServiceMapNode `json:"nodes"`
+	Edges []ServiceMapEdge `json:"edges"`
+	// Source names the store that answered (SourceRollups or SourceSpans).
+	Source string `json:"source"`
+	Coverage
+}

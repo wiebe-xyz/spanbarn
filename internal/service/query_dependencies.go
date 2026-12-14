@@ -213,3 +213,13 @@ func spansInEnvironment(ctx context.Context, spans []repository.Span) []reposito
 	}
 	return out
 }
+
+// DependencySummary holds metrics for a single dependency target.
+type DependencySummary struct {
+	Target     string `json:"target"`
+	TargetType string `json:"targetType"`
+	CallCount  int64  `json:"callCount"`
+	LatencyStats
+	// Source names the store that answered (SourceRollups or SourceSpans).
+	Source string `json:"source"`
+}
