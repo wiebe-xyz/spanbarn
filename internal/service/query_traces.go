@@ -118,15 +118,17 @@ func (s *QueryService) listTraceGroupsUncached(ctx context.Context, filter Trace
 		}
 		p50, p95, p99 := histPercentiles(g.Hist)
 		out = append(out, TraceGroupSummary{
-			Operation:  g.Operation,
-			Service:    g.Service,
-			Count:      effective,
-			ErrorCount: g.ErrorCount,
-			ErrorRate:  errorRate,
-			P50Us:      p50,
-			P95Us:      p95,
-			P99Us:      p99,
-			Source:     source,
+			Operation: g.Operation,
+			Service:   g.Service,
+			Count:     effective,
+			LatencyStats: LatencyStats{
+				ErrorCount: g.ErrorCount,
+				ErrorRate:  errorRate,
+				P50Us:      p50,
+				P95Us:      p95,
+				P99Us:      p99,
+			},
+			Source: source,
 		})
 	}
 
@@ -171,8 +173,8 @@ func (s *QueryService) listErrorTraceGroups(ctx context.Context, sf repository.S
 		sort.SliceStable(ops, func(i, j int) bool { return ops[i].Traces > ops[j].Traces })
 		out = append(out, TraceGroupSummary{
 			Operation: g.Operation, Service: g.Service,
-			Count: n, ErrorCount: n, ErrorRate: 1,
-			P50Us: p50, P95Us: p95, P99Us: p99,
+			Count:          n,
+			LatencyStats:   LatencyStats{ErrorCount: n, ErrorRate: 1, P50Us: p50, P95Us: p95, P99Us: p99},
 			ExampleTraceID: g.ExampleTraceID, ErrorOperations: ops,
 			Source: SourceSpans,
 		})

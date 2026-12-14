@@ -7,30 +7,33 @@ import (
 	"github.com/wiebe-xyz/spanbarn/internal/repository"
 )
 
-// ServiceSummary holds aggregated metrics for a single service.
-type ServiceSummary struct {
-	Service    string  `json:"service"`
-	SpanCount  int64   `json:"spanCount"`
+// LatencyStats is the error count, error rate and latency percentiles that every
+// summary below reports. It is embedded, so the JSON keys stay flat and the
+// fields keep their names on each summary.
+type LatencyStats struct {
 	ErrorCount int64   `json:"errorCount"`
 	ErrorRate  float64 `json:"errorRate"`
 	P50Us      int64   `json:"p50Us"`
 	P95Us      int64   `json:"p95Us"`
 	P99Us      int64   `json:"p99Us"`
+}
+
+// ServiceSummary holds aggregated metrics for a single service.
+type ServiceSummary struct {
+	Service   string `json:"service"`
+	SpanCount int64  `json:"spanCount"`
+	LatencyStats
 	// Source is SourceRollups or SourceAggregates.
 	Source string `json:"source"`
 }
 
 // OperationSummary holds aggregated metrics for a single operation.
 type OperationSummary struct {
-	Operation  string  `json:"operation"`
-	Resource   string  `json:"resource"`
-	Kind       string  `json:"kind"`
-	SpanCount  int64   `json:"spanCount"`
-	ErrorCount int64   `json:"errorCount"`
-	ErrorRate  float64 `json:"errorRate"`
-	P50Us      int64   `json:"p50Us"`
-	P95Us      int64   `json:"p95Us"`
-	P99Us      int64   `json:"p99Us"`
+	Operation string `json:"operation"`
+	Resource  string `json:"resource"`
+	Kind      string `json:"kind"`
+	SpanCount int64  `json:"spanCount"`
+	LatencyStats
 }
 
 // TimeseriesBucket holds metrics for one time bucket.
@@ -99,14 +102,10 @@ const maxTraceDetailBytes = 32 << 20
 
 // DependencySummary holds metrics for a single dependency target.
 type DependencySummary struct {
-	Target     string  `json:"target"`
-	TargetType string  `json:"targetType"`
-	CallCount  int64   `json:"callCount"`
-	ErrorCount int64   `json:"errorCount"`
-	ErrorRate  float64 `json:"errorRate"`
-	P50Us      int64   `json:"p50Us"`
-	P95Us      int64   `json:"p95Us"`
-	P99Us      int64   `json:"p99Us"`
+	Target     string `json:"target"`
+	TargetType string `json:"targetType"`
+	CallCount  int64  `json:"callCount"`
+	LatencyStats
 	// Source names the store that answered (SourceRollups or SourceSpans).
 	Source string `json:"source"`
 }
@@ -156,17 +155,13 @@ type DatabaseQuerySpan struct {
 
 // DatabaseQuerySummary holds metrics for a single normalized query pattern.
 type DatabaseQuerySummary struct {
-	Pattern     string  `json:"pattern"`
-	Operation   string  `json:"operation"`
-	DBSystem    string  `json:"dbSystem"`
-	DBName      string  `json:"dbName"`
-	CallCount   int64   `json:"callCount"`
-	ErrorCount  int64   `json:"errorCount"`
-	ErrorRate   float64 `json:"errorRate"`
-	P50Us       int64   `json:"p50Us"`
-	P95Us       int64   `json:"p95Us"`
-	P99Us       int64   `json:"p99Us"`
-	TotalTimeUs int64   `json:"totalTimeUs"`
+	Pattern   string `json:"pattern"`
+	Operation string `json:"operation"`
+	DBSystem  string `json:"dbSystem"`
+	DBName    string `json:"dbName"`
+	CallCount int64  `json:"callCount"`
+	LatencyStats
+	TotalTimeUs int64 `json:"totalTimeUs"`
 }
 
 // PromptSummary holds aggregated metrics for a single prompt operation.
@@ -178,13 +173,9 @@ type PromptSummary struct {
 	// CallCount is the calls the stored records stand for and StoredCount the
 	// records themselves. They differ when sampling dropped calls in the range,
 	// so a CallCount above StoredCount is an estimate.
-	CallCount    int64   `json:"callCount"`
-	StoredCount  int64   `json:"storedCount"`
-	ErrorCount   int64   `json:"errorCount"`
-	ErrorRate    float64 `json:"errorRate"`
-	P50Us        int64   `json:"p50Us"`
-	P95Us        int64   `json:"p95Us"`
-	P99Us        int64   `json:"p99Us"`
+	CallCount   int64 `json:"callCount"`
+	StoredCount int64 `json:"storedCount"`
+	LatencyStats
 	TotalTimeUs  int64   `json:"totalTimeUs"`
 	InputTokens  int64   `json:"inputTokens"`
 	OutputTokens int64   `json:"outputTokens"`
@@ -266,14 +257,10 @@ type HeatmapResult struct {
 
 // TraceGroupSummary holds aggregated metrics for a group of traces sharing the same root operation.
 type TraceGroupSummary struct {
-	Operation  string  `json:"operation"`
-	Service    string  `json:"service"`
-	Count      int64   `json:"count"`
-	ErrorCount int64   `json:"errorCount"`
-	ErrorRate  float64 `json:"errorRate"`
-	P50Us      int64   `json:"p50Us"`
-	P95Us      int64   `json:"p95Us"`
-	P99Us      int64   `json:"p99Us"`
+	Operation string `json:"operation"`
+	Service   string `json:"service"`
+	Count     int64  `json:"count"`
+	LatencyStats
 	// Set for status=error only: the newest trace of the group, and the span
 	// operations that errored in its traces.
 	ExampleTraceID  string           `json:"exampleTraceId,omitempty"`
