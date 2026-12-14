@@ -38,14 +38,10 @@ func (s *QueryService) ListDatabaseQueries(ctx context.Context, projectID int64,
 		}
 
 		type queryStats struct {
-			operation  string
-			dbSystem   string
-			dbName     string
-			count      int64
-			errorCount int64
-			weights    repository.SpanWeights
-			totalTime  int64
-			durations  []int64
+			callSample
+			operation string
+			dbSystem  string
+			dbName    string
 		}
 		byPattern := make(map[string]*queryStats)
 
@@ -71,35 +67,24 @@ func (s *QueryService) ListDatabaseQueries(ctx context.Context, projectID int64,
 				}
 				byPattern[pattern] = st
 			}
-			st.count++
-			st.weights.Add(sp.SampleWeight)
-			if sp.Status == "error" {
-				st.errorCount++
-			}
-			st.totalTime += sp.DurationUs
-			st.durations = append(st.durations, sp.DurationUs)
+			st.add(sp)
 		}
 
 		sr := s.estimator.projectRate(ctx, projectID)
 		result := make([]DatabaseQuerySummary, 0, len(byPattern))
 		for pattern, st := range byPattern {
-			effective := estimateSpans(st.count, st.errorCount, st.weights, sr)
-			var errorRate float64
-			if effective > 0 {
-				errorRate = float64(st.errorCount) / float64(effective)
-			}
-			p50, p95, p99 := computePercentiles(st.durations)
+			f := st.figures(sr)
 			result = append(result, DatabaseQuerySummary{
 				Pattern:     pattern,
 				Operation:   st.operation,
 				DBSystem:    st.dbSystem,
 				DBName:      st.dbName,
-				CallCount:   effective,
-				ErrorCount:  st.errorCount,
-				ErrorRate:   errorRate,
-				P50Us:       p50,
-				P95Us:       p95,
-				P99Us:       p99,
+				CallCount:   f.calls,
+				ErrorCount:  f.errors,
+				ErrorRate:   f.errorRate,
+				P50Us:       f.p50,
+				P95Us:       f.p95,
+				P99Us:       f.p99,
 				TotalTimeUs: st.totalTime,
 			})
 		}
