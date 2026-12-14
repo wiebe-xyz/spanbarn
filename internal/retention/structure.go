@@ -13,7 +13,7 @@ const maxStructureBackfillPerCycle = 20_000
 // A failure is logged and skipped: the columns are an index for the trace list,
 // and a retention cycle must not abort before it deletes anything because of it.
 func (w *RetentionWorker) backfillTraceStructure(ctx context.Context) {
-	n, more, err := w.repo.BackfillTraceStructure(ctx, maxStructureBackfillPerCycle)
+	n, more, err := w.phases.spans.BackfillTraceStructure(ctx, maxStructureBackfillPerCycle)
 	if err != nil {
 		if ctx.Err() != nil {
 			return // shutting down; the next process picks the backlog up

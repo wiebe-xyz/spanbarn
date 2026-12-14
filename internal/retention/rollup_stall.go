@@ -49,12 +49,12 @@ type stallLadder struct {
 }
 
 func (w *RetentionWorker) stallLadders() []stallLadder {
-	metric := stallLadder{name: "metric", watermark: w.repo.MetricRollupWatermark,
+	metric := stallLadder{name: "metric", watermark: w.phases.rollups.MetricRollupWatermark,
 		off: w.cfg.MetricCompactionOff, setting: "SPANBARN_ROLLUP_COMPACT_ENABLED=0"}
 	for _, t := range tier.Ladder() {
 		metric.tiers = append(metric.tiers, stallTier{t.Step, t.Source, t.Label})
 	}
-	span := stallLadder{name: "span", watermark: w.repo.SpanRollupWatermark,
+	span := stallLadder{name: "span", watermark: w.phases.rollups.SpanRollupWatermark,
 		off: w.cfg.SpanCompactionOff, setting: "SPANBARN_SPAN_ROLLUPS=0", tiers: []stallTier{
 			{tier.StepHour, tier.Step5m, "hourly"},
 			{tier.StepDay, tier.StepHour, "daily"},

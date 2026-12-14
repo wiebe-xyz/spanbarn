@@ -67,7 +67,7 @@ var partsConfig = Config{
 func TestRetentionBatchRunsInParts(t *testing.T) {
 	worker, repo := setupTestWorker(t, partsConfig)
 	rec := &partsRepo{Repository: worker.repo}
-	worker.repo = rec
+	worker.bind(rec)
 	insertPartSpans(t, repo, 2500)
 
 	if err := worker.RunOnce(context.Background()); err != nil {
@@ -88,7 +88,7 @@ func TestRetentionStoppedBetweenPartsKeepsTheRest(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	rec := &partsRepo{Repository: worker.repo, stopAt: 1, stop: cancel}
-	worker.repo = rec
+	worker.bind(rec)
 	insertPartSpans(t, repo, 2500)
 
 	if err := worker.RunOnce(ctx); err == nil {

@@ -80,7 +80,7 @@ func (w *RetentionWorker) spanTierCutoff(ctx context.Context, step int64, cutoff
 	if step == tier.StepDay {
 		return cutoff, true, nil
 	}
-	through, ok, err := w.repo.SpanRollupWatermark(ctx, step)
+	through, ok, err := w.phases.rollups.SpanRollupWatermark(ctx, step)
 	if err != nil || !ok {
 		return cutoff, false, err
 	}
@@ -93,10 +93,10 @@ func (w *RetentionWorker) spanTierCutoff(ctx context.Context, step int64, cutoff
 // deleteSpanTier deletes the span_rollups rows of one tier before cutoff,
 // then the span_edges rows, within budget.
 func (w *RetentionWorker) deleteSpanTier(ctx context.Context, step int64, cutoff time.Time, budget int64) (int64, bool, error) {
-	n, more, err := w.repo.DeleteSpanRollupsOlderThanLimited(ctx, step, cutoff, budget)
+	n, more, err := w.phases.rollups.DeleteSpanRollupsOlderThanLimited(ctx, step, cutoff, budget)
 	if err != nil || more || n >= budget {
 		return n, more || n >= budget, err
 	}
-	m, more, err := w.repo.DeleteSpanEdgesOlderThanLimited(ctx, step, cutoff, budget-n)
+	m, more, err := w.phases.rollups.DeleteSpanEdgesOlderThanLimited(ctx, step, cutoff, budget-n)
 	return n + m, more, err
 }

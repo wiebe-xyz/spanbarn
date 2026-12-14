@@ -182,27 +182,27 @@ func (w *RetentionWorker) reportReclaim(res reclaimResult, target float64) {
 func (w *RetentionWorker) evictOlderThan(ctx context.Context, cfg Config, cutoff time.Time) (int64, error) {
 	var total int64
 
-	n, err := w.repo.DeleteSpansOlderThan(cutoff)
+	n, err := w.phases.spans.DeleteSpansOlderThan(cutoff)
 	if err != nil {
 		return total, err
 	}
 	total += n
 
-	if n, err := w.repo.DeleteMetricsOlderThan(ctx, cutoff); err != nil {
+	if n, err := w.phases.signals.DeleteMetricsOlderThan(ctx, cutoff); err != nil {
 		return total, err
 	} else {
 		total += n
 	}
 
 	errorLogCutoff := time.Now().UTC().Add(-time.Duration(cfg.ErrorLogRetentionDays) * 24 * time.Hour)
-	if n, err := w.repo.DeleteLogsOlderThan(ctx, cutoff, errorLogCutoff); err != nil {
+	if n, err := w.phases.signals.DeleteLogsOlderThan(ctx, cutoff, errorLogCutoff); err != nil {
 		return total, err
 	} else {
 		total += n
 	}
 
 	errorCutoff := time.Now().UTC().Add(-time.Duration(cfg.ErrorRetentionDays) * 24 * time.Hour)
-	if n, err := w.repo.DeleteTraceSummariesOlderThan(ctx, cutoff, errorCutoff); err != nil {
+	if n, err := w.phases.spans.DeleteTraceSummariesOlderThan(ctx, cutoff, errorCutoff); err != nil {
 		return total, err
 	} else {
 		total += n

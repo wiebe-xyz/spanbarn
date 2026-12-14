@@ -32,44 +32,14 @@ const (
 	maxPromptRowsPerCycle = 20_000
 )
 
-// Repository defines the data-access methods the retention worker needs.
-type Repository interface {
-	CountSpansOlderThan(cutoff time.Time) (int64, error)
-	GetSpansForAggregation(cutoff time.Time, limit int) ([]repository.Span, error)
-	DeleteSpansByMaxIDRefreshing(ctx context.Context, maxID int64) (int64, error)
-	BackfillTraceStructure(ctx context.Context, max int64) (int64, bool, error)
-	DeleteSpansOlderThan(cutoff time.Time) (int64, error)
-	DeleteExpiredBoringSpans(ctx context.Context, now time.Time) (int64, error)
-	DeleteExpiredTraceSummaries(ctx context.Context, now time.Time) (int64, error)
-	DeleteTraceSummariesOlderThan(ctx context.Context, interestingCutoff, errorCutoff time.Time) (int64, error)
-	InsertErrorSamples(spans []repository.Span) error
-	DeleteErrorSamplesOlderThan(ctx context.Context, cutoff time.Time) (int64, error)
-	PruneErrorExemplars(ctx context.Context, cutoff time.Time) (int64, error)
-	DeleteAggregatesOlderThan(ctx context.Context, cutoff time.Time) (int64, error)
-	DeleteExpiredE2EUsers(now time.Time) (int64, error)
-	DeleteExpiredWebSessions(now time.Time) (int64, error)
-	DeleteExpiredSpanLedger(now time.Time) (int64, error)
-	DeleteMetricsOlderThan(ctx context.Context, cutoff time.Time) (int64, error)
-	DeleteMetricRollupsOlderThan(ctx context.Context, cutoff time.Time) (int64, error)
-	DeleteMetricRollupsOlderThanLimited(ctx context.Context, cutoff time.Time, max int64) (int64, bool, error)
-	DeleteCoarseRollupsOlderThanLimited(ctx context.Context, step int64, cutoff time.Time, max int64) (int64, bool, error)
-	DeleteSpanRollupsOlderThanLimited(ctx context.Context, step int64, cutoff time.Time, max int64) (int64, bool, error)
-	DeleteSpanEdgesOlderThanLimited(ctx context.Context, step int64, cutoff time.Time, max int64) (int64, bool, error)
-	SpanRollupWatermark(ctx context.Context, step int64) (time.Time, bool, error)
-	MetricRollupWatermark(ctx context.Context, step int64) (time.Time, bool, error)
-	DeleteLogsOlderThan(ctx context.Context, cutoff, errorLogCutoff time.Time) (int64, error)
-	DeletePromptRecordsOlderThanLimited(ctx context.Context, cutoff time.Time, max int64) (int64, bool, error)
-	GetSetting(key string) (string, error)
-	ListProjectIDs() ([]int64, error)
-	EvictProjectTracesOlderThan(ctx context.Context, projectID int64, cutoff time.Time) (int64, error)
-	ProjectNonErrorTraceCountCutoff(ctx context.Context, projectID int64, keepN int) (time.Time, bool, error)
-}
-
 // RetentionWorker manages span lifecycle: copy error, slow and durable spans to
 // error_samples, and delete data past its retention window. It never writes
 // aggregates: a span was counted when it was ingested (#367).
 type RetentionWorker struct {
+	// repo is the full repository, kept for the optional capabilities probed by
+	// type assertion; phases holds the narrow view each phase calls through.
 	repo   Repository
+	phases repoPhases
 	cfg    Config
 	logger *slog.Logger
 
@@ -102,11 +72,12 @@ type RetentionWorker struct {
 
 // NewRetentionWorker creates a new retention worker.
 func NewRetentionWorker(repo Repository, cfg Config, logger *slog.Logger) *RetentionWorker {
-	return &RetentionWorker{
-		repo:   repo,
+	w := &RetentionWorker{
 		cfg:    cfg.withDefaults(),
 		logger: logger,
 	}
+	w.bind(repo)
+	return w
 }
 
 // pressuredInterval is how often retention re-checks while the volume is
@@ -246,7 +217,7 @@ func (w *RetentionWorker) RunOnce(ctx context.Context) error {
 // warnOnLargeBacklog counts spans pending deletion and warns if the backlog is
 // unexpectedly large.
 func (w *RetentionWorker) warnOnLargeBacklog(cutoff time.Time) {
-	pending, err := w.repo.CountSpansOlderThan(cutoff)
+	pending, err := w.phases.spans.CountSpansOlderThan(cutoff)
 	if err != nil {
 		w.logger.Warn("retention: count pending spans failed", "error", err)
 		return
@@ -268,7 +239,7 @@ func (w *RetentionWorker) drainOldSpans(ctx context.Context, c *cycle) error {
 			return ctx.Err()
 		}
 
-		batch, err := w.repo.GetSpansForAggregation(c.cut.interesting, defaultBatchSize)
+		batch, err := w.phases.spans.GetSpansForAggregation(c.cut.interesting, defaultBatchSize)
 		if err != nil {
 			return err
 		}
@@ -304,7 +275,7 @@ func (w *RetentionWorker) sampleAndDelete(ctx context.Context, c *cycle, batch [
 	samples, skipped := w.samplesOf(c.cfg, batch)
 	st.slowSamplesSkipped += skipped
 	if len(samples) > 0 {
-		if err := w.repo.InsertErrorSamples(samples); err != nil {
+		if err := w.phases.spans.InsertErrorSamples(samples); err != nil {
 			return err
 		}
 		st.errorsSampled += int64(len(samples))
@@ -316,7 +287,7 @@ func (w *RetentionWorker) sampleAndDelete(ctx context.Context, c *cycle, batch [
 			maxID = s.ID
 		}
 	}
-	deleted, err := w.repo.DeleteSpansByMaxIDRefreshing(ctx, maxID)
+	deleted, err := w.phases.spans.DeleteSpansByMaxIDRefreshing(ctx, maxID)
 	if err != nil {
 		return err
 	}
@@ -336,13 +307,13 @@ func (w *RetentionWorker) purgeSpanDerived(ctx context.Context, c *cycle) error 
 	// boring retention) at storage time, so this is a bounded seek of the partial
 	// idx_spans_expires index — it no longer scans the table classifying by
 	// status/duration_us (which had wedged the writer for 30s+).
-	if st.boringDeleted, err = w.repo.DeleteExpiredBoringSpans(ctx, cut.now); err != nil {
+	if st.boringDeleted, err = w.phases.spans.DeleteExpiredBoringSpans(ctx, cut.now); err != nil {
 		return err
 	}
 
 	// Release the error exemplars whose window has ended first, so the deletes
 	// below take their summaries and error samples in this same cycle.
-	if st.exemplarsPruned, err = w.repo.PruneErrorExemplars(ctx, cut.exemplars); err != nil {
+	if st.exemplarsPruned, err = w.phases.spans.PruneErrorExemplars(ctx, cut.exemplars); err != nil {
 		return err
 	}
 
@@ -351,22 +322,22 @@ func (w *RetentionWorker) purgeSpanDerived(ctx context.Context, c *cycle) error 
 	// interesting cutoff, and error or durable traces at the error cutoff
 	// (matching error_samples, which holds their spans), so the trace list drops
 	// rows exactly when its spans go. Error exemplars stay until pruned.
-	if _, err := w.repo.DeleteExpiredTraceSummaries(ctx, cut.now); err != nil {
+	if _, err := w.phases.spans.DeleteExpiredTraceSummaries(ctx, cut.now); err != nil {
 		return err
 	}
-	if _, err := w.repo.DeleteTraceSummariesOlderThan(ctx, cut.interesting, cut.errors); err != nil {
+	if _, err := w.phases.spans.DeleteTraceSummariesOlderThan(ctx, cut.interesting, cut.errors); err != nil {
 		return err
 	}
 
 	w.backfillTraceStructure(ctx)
 
-	if st.errorSamplesDeleted, err = w.repo.DeleteErrorSamplesOlderThan(ctx, cut.errors); err != nil {
+	if st.errorSamplesDeleted, err = w.phases.spans.DeleteErrorSamplesOlderThan(ctx, cut.errors); err != nil {
 		return err
 	}
-	if st.aggregatesDeleted, err = w.repo.DeleteAggregatesOlderThan(ctx, cut.aggregates); err != nil {
+	if st.aggregatesDeleted, err = w.phases.spans.DeleteAggregatesOlderThan(ctx, cut.aggregates); err != nil {
 		return err
 	}
-	if st.metricsDeleted, err = w.repo.DeleteMetricsOlderThan(ctx, cut.metrics); err != nil {
+	if st.metricsDeleted, err = w.phases.signals.DeleteMetricsOlderThan(ctx, cut.metrics); err != nil {
 		return err
 	}
 	return w.deleteAllRollupTiers(ctx, c, maxRollupRowsPerCycle)
@@ -377,24 +348,24 @@ func (w *RetentionWorker) purgeSpanDerived(ctx context.Context, c *cycle) error 
 func (w *RetentionWorker) purgeHousekeeping(ctx context.Context, c *cycle) error {
 	var err error
 	cut, st := c.cut, &c.stats
-	if st.logsDeleted, err = w.repo.DeleteLogsOlderThan(ctx, cut.logs, cut.errorLogs); err != nil {
+	if st.logsDeleted, err = w.phases.signals.DeleteLogsOlderThan(ctx, cut.logs, cut.errorLogs); err != nil {
 		return err
 	}
-	if st.promptsDeleted, st.promptBacklogRemains, err = w.repo.DeletePromptRecordsOlderThanLimited(ctx, cut.prompts, maxPromptRowsPerCycle); err != nil {
+	if st.promptsDeleted, st.promptBacklogRemains, err = w.phases.signals.DeletePromptRecordsOlderThanLimited(ctx, cut.prompts, maxPromptRowsPerCycle); err != nil {
 		return err
 	}
 	if err := w.expireShards(ctx, c); err != nil {
 		return err
 	}
-	if st.e2eUsersDeleted, err = w.repo.DeleteExpiredE2EUsers(cut.now); err != nil {
+	if st.e2eUsersDeleted, err = w.phases.expired.DeleteExpiredE2EUsers(cut.now); err != nil {
 		return err
 	}
 	// Web sessions past their absolute cap are already unusable (the session
 	// middleware enforces absolute_expires_at); this prunes the rows.
-	if st.webSessionsDeleted, err = w.repo.DeleteExpiredWebSessions(cut.now); err != nil {
+	if st.webSessionsDeleted, err = w.phases.expired.DeleteExpiredWebSessions(cut.now); err != nil {
 		return err
 	}
-	if st.spanLedgerDeleted, err = w.repo.DeleteExpiredSpanLedger(cut.now); err != nil {
+	if st.spanLedgerDeleted, err = w.phases.expired.DeleteExpiredSpanLedger(cut.now); err != nil {
 		return err
 	}
 
