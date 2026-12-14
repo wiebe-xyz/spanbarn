@@ -96,7 +96,14 @@ type grpcTraceServer struct {
 func (t *grpcTraceServer) Export(ctx context.Context, req *collectortracepb.ExportTraceServiceRequest) (*collectortracepb.ExportTraceServiceResponse, error) {
 	projectID := GetProjectID(ctx)
 	stampTraceEnvironment(req, GetEnvironment(ctx))
-	t.s.acceptSpans(ctx, otlpToSpanRecords(req, projectID))
+	records := otlpToSpanRecords(req, projectID)
+	// Same guardrail as the HTTP trace path: a project 0 export is accepted and
+	// then hidden from every project view, so it is counted and warned about.
+	if projectID == 0 {
+		t.s.countOrphanedIngest("traces", len(records))
+		warnOrphanedIngest(t.s.logger, extractRequestService(req))
+	}
+	t.s.acceptSpans(ctx, records)
 	return &collectortracepb.ExportTraceServiceResponse{}, nil
 }
 
@@ -110,6 +117,9 @@ func (m *grpcMetricsServer) Export(ctx context.Context, req *collectormetricspb.
 	projectID := GetProjectID(ctx)
 	stampMetricEnvironment(req, GetEnvironment(ctx))
 	recs := otlpToMetricRecords(req, projectID)
+	if projectID == 0 {
+		m.s.countOrphanedIngest("metrics", len(recs))
+	}
 	if m.s.metricsIngest != nil {
 		m.s.metricsIngest.Enqueue(recs)
 	}
@@ -126,6 +136,9 @@ func (l *grpcLogsServer) Export(ctx context.Context, req *collectorlogspb.Export
 	projectID := GetProjectID(ctx)
 	stampLogEnvironment(req, GetEnvironment(ctx))
 	recs := otlpToLogRecords(req, projectID)
+	if projectID == 0 {
+		l.s.countOrphanedIngest("logs", len(recs))
+	}
 	if l.s.logsIngest != nil {
 		l.s.logsIngest.Enqueue(recs)
 	}
