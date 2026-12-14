@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"sync/atomic"
 	"time"
 
 	"github.com/wiebe-xyz/spanbarn/internal/auth"
@@ -77,6 +78,7 @@ type Server struct {
 	logger         *slog.Logger
 	rejectedAuth   *rejectedAuthLog
 	keyUse         *keyUseLog
+	bareAuthWarn   atomic.Int64 // wall-clock minute of the last bare-authorization line
 	oidc           *auth.OIDCClient
 	selfMetrics    *selfmetrics.Recorder
 	e2eEnabled     bool
