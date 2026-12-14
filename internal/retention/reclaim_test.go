@@ -119,7 +119,7 @@ func TestReclaimReleasesAndRestoresBallast(t *testing.T) {
 		t.Fatal("ballast not present before reclaim")
 	}
 
-	space, err := worker.repo.(spaceReporter).DBSpace(context.Background(), worker.cfg.DBPath)
+	space, err := worker.phases.space.DBSpace(context.Background(), worker.cfg.DBPath)
 	if err != nil {
 		t.Fatalf("DBSpace: %v", err)
 	}

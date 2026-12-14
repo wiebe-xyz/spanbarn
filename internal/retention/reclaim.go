@@ -48,17 +48,12 @@ func (w *RetentionWorker) ballastFor(cfg Config) *engine.Ballast {
 // operation that succeeds regardless and buys exactly the room needed to dig
 // out. The ballast is restored once we are back under target.
 func (w *RetentionWorker) reclaimToTarget(ctx context.Context, cfg Config, space engine.Space) error {
-	reporter, ok := w.repo.(spaceReporter)
-	if !ok {
-		return nil
-	}
-
 	ballast := w.ballastFor(cfg)
 	w.releaseBallast(ballast)
 
 	target := reclaimTarget(cfg)
 	used, pending := w.retireShardsForReclaim(ctx, cfg, space, target)
-	res, err := w.evictUntilUnderTarget(ctx, cfg, reporter, used, target, pending)
+	res, err := w.evictUntilUnderTarget(ctx, cfg, w.phases.space, used, target, pending)
 	if err != nil {
 		return err
 	}
@@ -118,7 +113,7 @@ func (w *RetentionWorker) releaseBallast(ballast *engine.Ballast) {
 // measurement counts the pending bytes of retiring shards as free: their
 // files go within minutes.
 func (w *RetentionWorker) evictUntilUnderTarget(
-	ctx context.Context, cfg Config, reporter spaceReporter, used, target float64, pending int64,
+	ctx context.Context, cfg Config, reporter SpaceRepo, used, target float64, pending int64,
 ) (reclaimResult, error) {
 	res := reclaimResult{used: used, windowMinutes: startWindowMinutes(cfg)}
 
