@@ -267,7 +267,7 @@ Each requirement names the issue that asked for it and the test that proves it. 
 ## Sources
 
 - The original spec text (git history of this file), [plan.md](./plan.md), [tasks.md](./tasks.md), [data-model.md](./data-model.md), [contracts/](./contracts/)
-- `internal/api/routes.go`, `internal/config/`, `internal/retention/`, `internal/alert/`, `internal/observability/`
+- `internal/api/routes.go` (guards in `route_deps.go`), `internal/config/`, `internal/retention/`, `internal/alert/`, `internal/observability/`
 - `CLAUDE.md`, `deploy/docs/disaster-recovery.md`
 - GitHub issues #1 to #25 (scaffold), #50, #166, #169 to #171, #176, #193, #222 to #225, #315, #320, #331, #333, #348
 | OTLP/JSON ids are accepted as the encoding specifies. | FR-003 | Until this change protojson base64-decoded hex trace ids, storing a 24-byte id of 48 hex characters that no API span could share ([boekslop#82](https://github.com/webwiebe/boekslop/issues/82)). Hex ids of 32 and 16 characters are converted before decoding. |
