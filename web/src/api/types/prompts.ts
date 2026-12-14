@@ -14,6 +14,8 @@ export type PromptSummary = ErrorStats &
     inputTokens: number
     outputTokens: number
     totalCostUsd: number
+    /** Spans lost before storage in the range, across all operations. Absent for an all-projects read or when the ledger read failed. */
+    windowLostSpans?: number
   }
 
 /** A single prompt record with full detail. */

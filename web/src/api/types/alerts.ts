@@ -12,6 +12,8 @@ export type Alert = {
   projectId: number
   service: string
   operation: string
+  /** Limits a span alert to one deployment environment; empty evaluates every environment. */
+  environment: string
   type: 'latency' | 'error_rate' | 'metric_threshold'
   threshold: number
   comparisonWindow: number
