@@ -31,7 +31,7 @@ const ownerRole = "owner"
 func SessionOrOwnerToken(sessions *session.Service, oidcFn func() *auth.OIDCClient) func(http.Handler) http.Handler {
 	sessionMW := SessionMiddleware(sessions)
 	return func(next http.Handler) http.Handler {
-		bySession := sessionMW(next)
+		bySession := sessionMW(ownerOnly(oidcFn)(next))
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			bearer := bearerToken(r)
 			if oidcFn == nil || strings.Count(bearer, ".") != 2 {
