@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"fmt"
-	"sort"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -203,27 +202,9 @@ func (s *QueryService) foldRecentServiceStats(merged map[string]*aggStats, rates
 // serviceSummaries turns the per-service stats into summaries, using the
 // per-operation weighted span population and ordering by span count.
 func serviceSummaries(merged map[string]*aggStats) []ServiceSummary {
-	result := make([]ServiceSummary, 0, len(merged))
-	for svc, ms := range merged {
-		p50, p95, p99 := ms.percentiles()
-		result = append(result, ServiceSummary{
-			Service:   svc,
-			SpanCount: ms.effective,
-			LatencyStats: LatencyStats{
-				ErrorCount: ms.errorCount,
-				ErrorRate:  ms.errorRate(),
-				P50Us:      p50,
-				P95Us:      p95,
-				P99Us:      p99,
-			},
-			Source: SourceAggregates,
-		})
-	}
-
-	sort.Slice(result, func(i, j int) bool {
-		return result[i].SpanCount > result[j].SpanCount
-	})
-	return result
+	return summarize(merged, func(svc string, spans int64, stats LatencyStats) ServiceSummary {
+		return ServiceSummary{Service: svc, SpanCount: spans, LatencyStats: stats, Source: SourceAggregates}
+	}, func(a, b ServiceSummary) bool { return a.SpanCount > b.SpanCount })
 }
 
 // ListOperations returns aggregated metrics per operation for a service.
@@ -271,28 +252,9 @@ func (s *QueryService) listOperationsUncached(ctx context.Context, projectID int
 // operationSummaries turns the per-operation stats into summaries, ordered by
 // span count.
 func operationSummaries(byOp map[opKey]*aggStats) []OperationSummary {
-	result := make([]OperationSummary, 0, len(byOp))
-	for k, st := range byOp {
-		p50, p95, p99 := st.percentiles()
-		result = append(result, OperationSummary{
-			Operation: k.operation,
-			Resource:  k.resource,
-			Kind:      k.kind,
-			SpanCount: st.effective,
-			LatencyStats: LatencyStats{
-				ErrorCount: st.errorCount,
-				ErrorRate:  st.errorRate(),
-				P50Us:      p50,
-				P95Us:      p95,
-				P99Us:      p99,
-			},
-		})
-	}
-
-	sort.Slice(result, func(i, j int) bool {
-		return result[i].SpanCount > result[j].SpanCount
-	})
-	return result
+	return summarize(byOp, func(k opKey, spans int64, stats LatencyStats) OperationSummary {
+		return OperationSummary{Operation: k.operation, Resource: k.resource, Kind: k.kind, SpanCount: spans, LatencyStats: stats}
+	}, func(a, b OperationSummary) bool { return a.SpanCount > b.SpanCount })
 }
 
 // opKey identifies one operation in a service's operation list.
@@ -395,25 +357,22 @@ func (s *QueryService) timeseriesUncached(ctx context.Context, projectID int64, 
 
 // timeseriesBuckets turns the per-bucket stats into buckets, oldest first.
 func timeseriesBuckets(byBucket map[time.Time]*aggStats) []TimeseriesBucket {
-	result := make([]TimeseriesBucket, 0, len(byBucket))
-	for b, st := range byBucket {
-		p50, p95, p99 := st.percentiles()
-		result = append(result, TimeseriesBucket{
-			Bucket:     b,
-			Count:      st.effective,
-			ErrorCount: st.errorCount,
-			P50Us:      p50,
-			P95Us:      p95,
-			P99Us:      p99,
-			Source:     SourceAggregates,
-		})
-	}
-
-	sort.Slice(result, func(i, j int) bool {
-		return result[i].Bucket.Before(result[j].Bucket)
-	})
-	return result
+	return summarize(byBucket, func(b time.Time, spans int64, stats LatencyStats) TimeseriesBucket {
+		return timeseriesBucket(b, spans, stats, SourceAggregates)
+	}, bucketBefore)
 }
+
+// timeseriesBucket builds one bucket from a folded row's figures.
+func timeseriesBucket(bucket time.Time, spans int64, stats LatencyStats, source string) TimeseriesBucket {
+	return TimeseriesBucket{
+		Bucket: bucket, Count: spans, ErrorCount: stats.ErrorCount,
+		P50Us: stats.P50Us, P95Us: stats.P95Us, P99Us: stats.P99Us,
+		Source: source,
+	}
+}
+
+// bucketBefore orders buckets oldest first.
+func bucketBefore(a, b TimeseriesBucket) bool { return a.Bucket.Before(b.Bucket) }
 
 // ServiceSummary holds aggregated metrics for a single service.
 type ServiceSummary struct {
