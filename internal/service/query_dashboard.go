@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -225,7 +226,7 @@ func (s *QueryService) dashboardCountsUncached(ctx context.Context, q DashboardQ
 	}
 	pts, source, err := s.dashboardCountPoints(ctx, q, interval, g, rootOnly)
 	if err != nil {
-		s.logger.Error("dashboard counts query failed", "error", err, "group_by", group, "source", source)
+		s.logQueryFailure("dashboard counts query failed", err, "group_by", group, "source", source)
 		return nil, err
 	}
 	out := &DashboardCounts{IntervalSeconds: interval, Points: make([]DashboardCountPoint, 0, len(pts)), Source: source}
@@ -263,7 +264,7 @@ func (s *QueryService) dashboardPercentilesUncached(ctx context.Context, q Dashb
 	}
 	pts, source, err := s.dashboardPercentilePoints(ctx, q, interval, g)
 	if err != nil {
-		s.logger.Error("dashboard percentiles query failed", "error", err, "group_by", group, "source", source)
+		s.logQueryFailure("dashboard percentiles query failed", err, "group_by", group, "source", source)
 		return nil, err
 	}
 	out := &DashboardPercentiles{IntervalSeconds: interval, Points: make([]DashboardPercentilePoint, 0, len(pts)), Source: source}
@@ -299,7 +300,7 @@ func (s *QueryService) dashboardHeatmapUncached(ctx context.Context, q Dashboard
 	}
 	cells, source, err := s.dashboardHeatmapCells(ctx, q, interval, rootOnly)
 	if err != nil {
-		s.logger.Error("dashboard heatmap query failed", "error", err, "source", source)
+		s.logQueryFailure("dashboard heatmap query failed", err, "source", source)
 		return nil, err
 	}
 	out := &DashboardHeatmap{IntervalSeconds: interval, Cells: make([]DashboardHeatmapCell, 0, len(cells)), Source: source}
@@ -380,4 +381,16 @@ func (s *QueryService) WarmServices(ctx context.Context, now time.Time) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// logQueryFailure logs a failed dashboard read. A read that ran out of time or
+// whose caller went away is a WARN: on ssd2 it is a disk stall, which the queue
+// stall alert reports when it gets out of hand, and the page reloads. Any other
+// failure is an ERROR. The error still goes back to the caller either way.
+func (s *QueryService) logQueryFailure(msg string, err error, attrs ...any) {
+	level := slog.LevelError
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		level = slog.LevelWarn
+	}
+	s.logger.Log(context.Background(), level, msg, append([]any{"error", err}, attrs...)...)
 }
