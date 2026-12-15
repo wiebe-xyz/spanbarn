@@ -104,9 +104,9 @@ func recoveryMiddleware(logger *slog.Logger, next http.Handler) http.Handler {
 
 // corsMiddleware applies CORS headers.
 //
-// Three tiers, matched on the exact path so a public prefix can never bleed into
-// a sibling (e.g. the ingest endpoint /api/v1/spans vs the session-authed SSE
-// stream /api/v1/spans/live):
+// Three tiers (corsTier), read from routePolicies by exact path so a public
+// prefix can never bleed into a sibling (e.g. the ingest endpoint /api/v1/spans
+// vs the session-authed SSE stream /api/v1/spans/live):
 //   - Public, API-key ingest: any origin, but never with credentials.
 //   - Session-authed browser ingest: credentials, but only for allow-listed
 //     origins — reflecting an arbitrary origin with credentials would let any
@@ -115,12 +115,12 @@ func recoveryMiddleware(logger *slog.Logger, next http.Handler) http.Handler {
 //     policy, without credentials.
 func corsMiddleware(allowedOrigins []string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
+		switch routePolicies[r.URL.Path].cors {
 		// Public, API-key-authenticated ingest. Browser SDKs post cross-origin
 		// and authenticate with the X-SpanBarn-Api-Key header, not cookies, so
 		// any origin is allowed WITHOUT credentials. Never combine a reflected
 		// origin with Allow-Credentials here.
-		case "/api/v1/spans", "/v1/traces":
+		case corsOpenIngest:
 			w.Header().Set("Access-Control-Allow-Origin", "*")
 			w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")
 			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-SpanBarn-Api-Key, Authorization, traceparent, tracestate")
@@ -141,7 +141,7 @@ func corsMiddleware(allowedOrigins []string, next http.Handler) http.Handler {
 		// authenticate here are SpanBarn's own dashboard pages, which post to
 		// their own host (spanbarn.wiebe.xyz, sb.bananasketch.nl) and need no
 		// CORS. A branded ingest-only alias therefore needs no allowlist entry.
-		case "/api/v1/telemetry", "/api/v1/client-errors":
+		case corsCredentialedIngest:
 			if origin := r.Header.Get("Origin"); origin != "" && originAllowed(origin, allowedOrigins) {
 				w.Header().Set("Access-Control-Allow-Origin", origin)
 				w.Header().Set("Access-Control-Allow-Credentials", "true")
@@ -190,23 +190,17 @@ func secretEqual(a, b string) bool {
 	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
 }
 
-// readBudgetExempt lists the API GETs that stream for as long as the client
-// stays, so a read budget would cut them off.
-var readBudgetExempt = map[string]bool{
-	"/api/v1/spans/live": true,
-	"/api/v1/export":     true,
-}
-
 // readBudgetMiddleware bounds every API GET by budget. A read that runs out
 // answers 503 query_timeout (writeServerError) and the web client retries;
 // a cached read keeps scanning past the budget and fills the cache for that
-// retry. A budget of 0 turns it off.
+// retry. The paths that stream are marked in routePolicies and get no budget. A
+// budget of 0 turns it off.
 func readBudgetMiddleware(budget time.Duration, next http.Handler) http.Handler {
 	if budget <= 0 {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || !strings.HasPrefix(r.URL.Path, "/api/") || readBudgetExempt[r.URL.Path] {
+		if r.Method != http.MethodGet || !strings.HasPrefix(r.URL.Path, "/api/") || routePolicies[r.URL.Path].streams {
 			next.ServeHTTP(w, r)
 			return
 		}
