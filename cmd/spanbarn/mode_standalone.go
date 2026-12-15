@@ -20,6 +20,7 @@ import (
 	"github.com/wiebe-xyz/spanbarn/internal/retention"
 	"github.com/wiebe-xyz/spanbarn/internal/selfmetrics"
 	"github.com/wiebe-xyz/spanbarn/internal/service"
+	"github.com/wiebe-xyz/spanbarn/internal/spanexit"
 	"github.com/wiebe-xyz/spanbarn/internal/spool"
 	"github.com/wiebe-xyz/spanbarn/internal/tracebuffer"
 	"github.com/wiebe-xyz/spanbarn/internal/worker"
@@ -70,6 +71,7 @@ type standaloneMode struct {
 	logsHandler       *ingest.LogsHandler
 	metricAccumulator *aggregation.MetricAccumulator
 	selfRec           *selfmetrics.Recorder
+	exits             *spanexit.Counter
 
 	worker          *worker.Worker
 	spanRollups     *aggregation.SpanRollups
@@ -110,6 +112,8 @@ func (s *standaloneMode) openIngest() error {
 
 	ingestQueue := ingest.NewQueue(32768)
 	s.ingestHandler = ingest.NewHandler(ingestQueue, eventSpool, 5*time.Millisecond, logger)
+	s.exits = spanexit.New(logger)
+	attachSpanExits(s.exits, s.ingestHandler, eventSpool)
 	s.metricsHandler = ingest.NewMetricsHandler(filteredRawMetrics(cfg, s.repo), logger)
 	s.logsHandler = ingest.NewLogsHandler(s.repo, logger)
 
@@ -140,6 +144,7 @@ func (s *standaloneMode) startIngest() {
 
 	metricsCtx, metricsCancel := context.WithCancel(ctx)
 	s.cleanup.add(metricsCancel)
+	safeGo("span-exits", &s.wg, func() { s.exits.Run(ctx) })
 	safeGo("metrics-ingest", &s.wg, func() { s.metricsHandler.Run(metricsCtx) })
 	safeGo("metric-accumulator", &s.wg, func() { s.metricAccumulator.Run(metricsCtx) })
 
@@ -240,6 +245,7 @@ func (s *standaloneMode) startSelfMetrics() {
 	})
 	registerTraceBufferGauges(selfRec, s.traceBuffer)
 	registerMemoryGauges(selfRec)
+	registerSpanExitMetrics(selfRec, s.exits)
 	registerStorageMetrics(selfRec, s.retentionWorker.Stats)
 	safeGo("self-boards", &s.wg, func() { ensureSelfBoards(s.cfg, s.repo, s.logger) })
 	s.apiServer.SetSelfMetricsRecorder(selfRec)

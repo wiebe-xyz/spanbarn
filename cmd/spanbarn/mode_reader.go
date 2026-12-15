@@ -71,6 +71,9 @@ func runReaderMode(cfg config.Config, logger *slog.Logger) error {
 	ledger := spanledger.New()
 	fwd := forward.NewRedisForwarder(eventSpool, writeQueue, logger)
 	fwd.SetLedger(ledger)
+	exits := startSpanExits(readerCtx, &wg, logger)
+	attachSpanExits(exits, ingestHandler, eventSpool)
+	fwd.SetExits(exits)
 	// Not readerCtx: the forwarder keeps publishing while the trace buffer
 	// drains in order after SIGTERM, so the drained spans reach the writer as
 	// they come due instead of in one batch at the end (#451).
@@ -129,6 +132,7 @@ func runReaderMode(cfg config.Config, logger *slog.Logger) error {
 	startQueueStallWatch(readerCtx, &wg, cfg, readerSelfRec, writeQueue, logger)
 	registerTraceBufferGauges(readerSelfRec, traceBuffer)
 	registerMemoryGauges(readerSelfRec)
+	registerSpanExitMetrics(readerSelfRec, exits)
 	apiServer.SetSelfMetricsRecorder(readerSelfRec)
 	startSelfMetrics(readerCtx, cfg, &wg, readerSelfRec, logger)
 

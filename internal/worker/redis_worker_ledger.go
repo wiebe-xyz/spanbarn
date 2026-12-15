@@ -5,6 +5,7 @@ import (
 
 	"github.com/wiebe-xyz/spanbarn/internal/queue"
 	"github.com/wiebe-xyz/spanbarn/internal/repository"
+	"github.com/wiebe-xyz/spanbarn/internal/spanexit"
 	"github.com/wiebe-xyz/spanbarn/internal/spanledger"
 )
 
@@ -13,6 +14,20 @@ import (
 // refused, for the periodic report.
 func (w *RedisWorker) SetLedger(t *spanledger.Tally) {
 	w.ledger = t
+}
+
+// SetExits makes the worker count the spans it gives up on (#671).
+func (w *RedisWorker) SetExits(c *spanexit.Counter) {
+	w.exits = c
+}
+
+// noteLost counts spans the worker gave up on at reason.
+func (w *RedisWorker) noteLost(reason spanexit.Reason, lost []repository.Span) {
+	ids := make([]string, len(lost))
+	for i := range lost {
+		ids[i] = lost[i].TraceID
+	}
+	w.exits.AddIDs(reason, ids)
 }
 
 // batchLedger returns the tally of one batch, nil in a mode without a ledger.

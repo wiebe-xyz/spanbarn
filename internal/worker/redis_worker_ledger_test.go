@@ -3,10 +3,12 @@ package worker
 import (
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"testing"
 
 	"github.com/wiebe-xyz/spanbarn/internal/model"
+	"github.com/wiebe-xyz/spanbarn/internal/spanexit"
 	"github.com/wiebe-xyz/spanbarn/internal/spanledger"
 )
 
@@ -64,5 +66,39 @@ func TestRedisWorkerLedgerCountsStagedSpans(t *testing.T) {
 	}, tally)
 	if processed, failed := ledgerTotals(t, tally); processed != 1 || failed != 0 {
 		t.Errorf("processed = %d, failed = %d, want 1 and 0", processed, failed)
+	}
+}
+
+// The ledger shows a failed span as a count in a bucket. The exit counter names
+// the point and the traces it hit, in the pod that still has the log (#671).
+func TestRedisWorkerCountsDeadLetteredSpansAsAnExit(t *testing.T) {
+	exits := spanexit.New(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	rw := &RedisWorker{repo: &mockRepo{err: errors.New("database is locked (5)")}, logger: slog.Default()}
+	rw.SetAccumulator(&mockAccumulator{})
+	rw.SetConfig(WorkerConfig{SlowThresholdUs: 1_000_000})
+	rw.SetExits(exits)
+
+	rw.processBatch(context.Background(), []model.SpanRecord{
+		{ProjectID: 1, TraceID: "t1", SpanID: "s1", Name: "op", Service: "svc", Status: "error", DurationUs: 10},
+		{ProjectID: 1, TraceID: "t1", SpanID: "s2", Name: "op", Service: "svc", Status: "error", DurationUs: 10},
+	}, spanledger.New())
+
+	if got := exits.Total(spanexit.WriteFailed); got.Spans != 2 || got.Traces != 1 {
+		t.Errorf("write exits = %+v, want 2 spans in 1 trace", got)
+	}
+}
+
+func TestRedisWorkerCountsAFailedStagingInsertAsAnExit(t *testing.T) {
+	exits := spanexit.New(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	rw := &RedisWorker{repo: &mockRepo{err: errors.New("database is locked (5)")}, logger: slog.Default()}
+	rw.SetStagingMode(true)
+	rw.SetExits(exits)
+
+	rw.processBatch(context.Background(), []model.SpanRecord{
+		{ProjectID: 1, TraceID: "t1", SpanID: "s1", Name: "op", Service: "svc", Status: "OK", DurationUs: 10},
+	}, spanledger.New())
+
+	if got := exits.Total(spanexit.WriteFailed); got.Spans != 1 {
+		t.Errorf("write exits = %+v, want 1 span", got)
 	}
 }

@@ -254,6 +254,9 @@ func (w *writerMode) startQueueWorker() {
 
 	rw := worker.NewRedisWorker(w.writeQueue, &workerRepoAdapter{repo: w.repo}, w.logger)
 	rw.SetAccumulator(w.accumulator)
+	exits := startSpanExits(w.workerCtx, &w.wg, w.logger)
+	rw.SetExits(exits)
+	registerSpanExitMetrics(w.selfRec, exits)
 	rw.SetConfig(worker.WorkerConfig{
 		SlowThresholdUs: int64(cfg.Tuning.SlowThresholdMS) * 1000,
 		BoringRetention: time.Duration(cfg.Retention.BoringMinutes) * time.Minute,

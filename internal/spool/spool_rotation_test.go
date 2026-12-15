@@ -193,3 +193,50 @@ func TestSpoolRotatingOverAnUnreadFileLogsTheLossAndKeepsTheFileTheCursorIsIn(t 
 	got, _ := drain(t, sp, cursor)
 	wantIDs(t, got, "b-0", "b-1", "b-2", "b-3", "b-4", "c-0")
 }
+
+// A rotation that finds the rotated file unread drops the newest records. The
+// callback carries how many bytes, so the drop is a number and not only a log
+// line (#671).
+func TestRotationTellsHowManyBytesItDropped(t *testing.T) {
+	sp, err := NewSpool(t.TempDir(), 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sp.Close()
+	var dropped []int64
+	sp.SetOnDrop(func(n int64) { dropped = append(dropped, n) })
+
+	for i := 0; i < 3; i++ {
+		if err := sp.Write(namedRecords(fmt.Sprintf("w%d", i), 3)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if len(dropped) == 0 || dropped[0] <= 0 {
+		t.Fatalf("drops = %v, want at least one rotation over an unread file", dropped)
+	}
+}
+
+func TestUnreadCountsWhatIsLeftFromTheCursor(t *testing.T) {
+	sp, err := NewSpool(t.TempDir(), DefaultMaxBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sp.Close()
+	if err := sp.Write(namedRecords("a", 4)); err != nil {
+		t.Fatal(err)
+	}
+	if got := sp.Unread(0); got != sp.Size() {
+		t.Errorf("Unread(0) = %d, want the file size %d", got, sp.Size())
+	}
+	_, next, err := sp.Read(0, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := sp.Unread(next); got <= 0 || got >= sp.Size() {
+		t.Errorf("Unread(%d) = %d, want the last record only", next, got)
+	}
+	if got := sp.Unread(sp.Size()); got != 0 {
+		t.Errorf("Unread(end) = %d, want 0", got)
+	}
+}

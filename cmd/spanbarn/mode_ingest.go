@@ -48,6 +48,8 @@ func runIngestMode(cfg config.Config, logger *slog.Logger) error {
 	ingestHandler.Start(context.Background())
 
 	var wg sync.WaitGroup
+	exits := startSpanExits(ctx, &wg, logger)
+	attachSpanExits(exits, ingestHandler, eventSpool)
 	fwd := forward.New(eventSpool, cfg.Server.WriterURL, cfg.Auth.APIKey, logger)
 	safeGo("forwarder", &wg, func() { fwd.Run(ctx) })
 
