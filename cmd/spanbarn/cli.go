@@ -123,7 +123,7 @@ func runUserCreate(cfg config.Config, args []string) error {
 		return fmt.Errorf("hash password: %w", err)
 	}
 
-	repo, db, err := openDB(cfg.DBPath)
+	repo, db, err := openDB(cfg.Storage.DBPath)
 	if err != nil {
 		return err
 	}
@@ -147,7 +147,7 @@ func runUserDelete(cfg config.Config, args []string) error {
 		return fmt.Errorf("usage: spanbarn user delete --username=X")
 	}
 
-	repo, db, err := openDB(cfg.DBPath)
+	repo, db, err := openDB(cfg.Storage.DBPath)
 	if err != nil {
 		return err
 	}
@@ -162,7 +162,7 @@ func runUserDelete(cfg config.Config, args []string) error {
 }
 
 func runUserList(cfg config.Config) error {
-	repo, db, err := openDB(cfg.DBPath)
+	repo, db, err := openDB(cfg.Storage.DBPath)
 	if err != nil {
 		return err
 	}
@@ -223,7 +223,7 @@ func runProjectCreate(cfg config.Config, args []string) error {
 		*slug = slugFromName(*name)
 	}
 
-	repo, db, err := openDB(cfg.DBPath)
+	repo, db, err := openDB(cfg.Storage.DBPath)
 	if err != nil {
 		return err
 	}
@@ -238,7 +238,7 @@ func runProjectCreate(cfg config.Config, args []string) error {
 }
 
 func runProjectList(cfg config.Config) error {
-	repo, db, err := openDB(cfg.DBPath)
+	repo, db, err := openDB(cfg.Storage.DBPath)
 	if err != nil {
 		return err
 	}
@@ -302,7 +302,7 @@ func runAPIKeyCreate(cfg config.Config, args []string) error {
 		return fmt.Errorf("scope must be 'ingest', 'read', or 'full'")
 	}
 
-	repo, db, err := openDB(cfg.DBPath)
+	repo, db, err := openDB(cfg.Storage.DBPath)
 	if err != nil {
 		return err
 	}
@@ -341,7 +341,7 @@ func runAPIKeyList(cfg config.Config, args []string) error {
 		return err
 	}
 
-	repo, db, err := openDB(cfg.DBPath)
+	repo, db, err := openDB(cfg.Storage.DBPath)
 	if err != nil {
 		return err
 	}
@@ -437,7 +437,7 @@ func runAPIKeyRevoke(cfg config.Config, args []string) error {
 		return fmt.Errorf("usage: spanbarn apikey revoke --id=X")
 	}
 
-	repo, db, err := openDB(cfg.DBPath)
+	repo, db, err := openDB(cfg.Storage.DBPath)
 	if err != nil {
 		return err
 	}
@@ -462,7 +462,7 @@ func runAPIKeySetEnv(cfg config.Config, args []string) error {
 		return fmt.Errorf("usage: spanbarn apikey set-env --id=X --env=E")
 	}
 
-	repo, db, err := openDB(cfg.DBPath)
+	repo, db, err := openDB(cfg.Storage.DBPath)
 	if err != nil {
 		return err
 	}

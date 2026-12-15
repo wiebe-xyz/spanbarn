@@ -19,7 +19,7 @@ import (
 // what happened to testing and staging on 2026-07-13. Seeding is idempotent, so
 // it is a no-op on an already-populated database and self-heals a rebuilt one.
 func applySeedKeys(repo *repository.Repository, cfg config.Config, logger *slog.Logger) error {
-	keys, err := seed.Parse(cfg.SeedKeys)
+	keys, err := seed.Parse(cfg.Auth.SeedKeys)
 	if err != nil {
 		return fmt.Errorf("seed keys: %w", err)
 	}

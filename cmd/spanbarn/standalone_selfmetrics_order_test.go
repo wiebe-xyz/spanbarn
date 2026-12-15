@@ -19,11 +19,11 @@ import (
 // startIngest and counts a rollup persisted by the running accumulator.
 func TestStandaloneCountsRollupsFromTheFirstFlush(t *testing.T) {
 	dir := t.TempDir()
-	cfg := config.Config{
+	cfg := config.Config{Storage: config.StorageConfig{
 		DBPath:        filepath.Join(dir, "spanbarn.db"),
 		SpoolDir:      filepath.Join(dir, "spool"),
 		MaxSpoolBytes: 1 << 20,
-	}
+	}}
 	s := &standaloneMode{cfg: cfg, logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	t.Cleanup(func() {
 		s.cleanup.run()

@@ -12,8 +12,8 @@ func TestListSettingsTrimAndDropEmptyEntries(t *testing.T) {
 		key  string
 		read func(Config) []string
 	}{
-		{"SPANBARN_TRUSTED_PROXIES", func(c Config) []string { return c.TrustedProxies }},
-		{"SPANBARN_ALLOWED_ORIGINS", func(c Config) []string { return c.AllowedOrigins }},
+		{"SPANBARN_TRUSTED_PROXIES", func(c Config) []string { return c.Server.TrustedProxies }},
+		{"SPANBARN_ALLOWED_ORIGINS", func(c Config) []string { return c.Server.AllowedOrigins }},
 		{"SPANBARN_OIDC_RESOURCE_AUDIENCES", func(c Config) []string { return c.OIDC.ResourceAudiences }},
 	}
 	for _, tc := range cases {

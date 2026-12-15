@@ -47,21 +47,21 @@ func buildOIDCClient(cfg config.Config, logger *slog.Logger) *auth.OIDCClient {
 }
 
 func bootstrapAdmin(repo *repository.Repository, cfg config.Config, logger *slog.Logger) error {
-	hash, hashErr := auth.HashPassword(cfg.AdminPassword)
+	hash, hashErr := auth.HashPassword(cfg.Auth.AdminPassword)
 	if hashErr != nil {
 		return fmt.Errorf("hash admin password: %w", hashErr)
 	}
-	existing, err := repo.GetUserByUsername(cfg.AdminUsername)
+	existing, err := repo.GetUserByUsername(cfg.Auth.AdminUsername)
 	if err != nil {
-		if createErr := repo.CreateUser(cfg.AdminUsername, hash); createErr != nil {
+		if createErr := repo.CreateUser(cfg.Auth.AdminUsername, hash); createErr != nil {
 			return fmt.Errorf("create admin user: %w", createErr)
 		}
-		logger.Info("bootstrapped admin user", "username", cfg.AdminUsername)
-	} else if bcrypt.CompareHashAndPassword([]byte(existing.PasswordHash), []byte(cfg.AdminPassword)) != nil {
-		if updateErr := repo.UpdateUserPassword(cfg.AdminUsername, hash); updateErr != nil {
+		logger.Info("bootstrapped admin user", "username", cfg.Auth.AdminUsername)
+	} else if bcrypt.CompareHashAndPassword([]byte(existing.PasswordHash), []byte(cfg.Auth.AdminPassword)) != nil {
+		if updateErr := repo.UpdateUserPassword(cfg.Auth.AdminUsername, hash); updateErr != nil {
 			return fmt.Errorf("update admin password: %w", updateErr)
 		}
-		logger.Info("updated admin password from env", "username", cfg.AdminUsername)
+		logger.Info("updated admin password from env", "username", cfg.Auth.AdminUsername)
 	}
 	return nil
 }
@@ -82,14 +82,14 @@ func startSelfMetrics(ctx context.Context, cfg config.Config, wg *sync.WaitGroup
 	if endpoint == "" {
 		// In standalone mode (no explicit endpoint) post to ourselves so the
 		// feature works out of the box without extra env vars.
-		addr := cfg.Addr
+		addr := cfg.Server.Addr
 		if len(addr) > 0 && addr[0] == ':' {
 			addr = "127.0.0.1" + addr
 		}
 		endpoint = "http://" + addr
 	}
 	if apiKey == "" {
-		apiKey = cfg.APIKey
+		apiKey = cfg.Auth.APIKey
 	}
 	if endpoint == "" || apiKey == "" {
 		logger.Info("self-metrics disabled (no endpoint or API key configured)")
@@ -102,7 +102,7 @@ func startSelfMetrics(ctx context.Context, cfg config.Config, wg *sync.WaitGroup
 		time.Duration(cfg.Self.MetricsIntervalSec)*time.Second,
 		map[string]string{
 			"service.name":     "spanbarn",
-			"spanbarn.mode":    cfg.Mode,
+			"spanbarn.mode":    cfg.Server.Mode,
 			"spanbarn.version": Version,
 		},
 		startNano,

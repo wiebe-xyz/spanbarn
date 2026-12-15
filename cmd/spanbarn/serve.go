@@ -30,7 +30,7 @@ const spoolShutdownTimeout = 10 * time.Second
 // newHTTPServer builds the http.Server every serving mode uses.
 func newHTTPServer(cfg config.Config, handler http.Handler) *http.Server {
 	return &http.Server{
-		Addr:         cfg.Addr,
+		Addr:         cfg.Server.Addr,
 		Handler:      handler,
 		ReadTimeout:  10 * time.Second,
 		WriteTimeout: 30 * time.Second,
@@ -83,12 +83,12 @@ func stoppedWhileWaiting(ctx context.Context, err error) bool {
 
 // startGRPC serves the gRPC ingest endpoint when cfg.GRPCAddr is set.
 func startGRPC(ctx context.Context, cfg config.Config, wg *sync.WaitGroup, apiServer *api.Server, logger *slog.Logger) {
-	if cfg.GRPCAddr == "" {
+	if cfg.Server.GRPCAddr == "" {
 		return
 	}
 	grpcSrv := api.NewGRPCServer(apiServer, logger)
 	safeGo("grpc", wg, func() {
-		if err := grpcSrv.ListenAndServe(ctx, cfg.GRPCAddr); err != nil {
+		if err := grpcSrv.ListenAndServe(ctx, cfg.Server.GRPCAddr); err != nil {
 			logger.Error("grpc error", "error", err)
 		}
 	})
@@ -144,10 +144,10 @@ func forwardSpoolOnShutdown(fwd *forward.RedisForwarder, logger *slog.Logger) {
 // configured and reachable, otherwise in memory. verbose adds the success logs
 // standalone mode emits.
 func newQueryCache(cfg config.Config, logger *slog.Logger, verbose bool) *cache.Cache {
-	ttl := time.Duration(cfg.CacheTTLSeconds) * time.Second
+	ttl := time.Duration(cfg.Tuning.CacheTTLSeconds) * time.Second
 	var store cache.Store
-	if cfg.RedisURL != "" {
-		rs, cacheErr := cache.NewRedisStore(cfg.RedisURL)
+	if cfg.Tuning.RedisURL != "" {
+		rs, cacheErr := cache.NewRedisStore(cfg.Tuning.RedisURL)
 		if cacheErr != nil {
 			logger.Info("redis cache unavailable, using in-memory cache", "error", cacheErr)
 			store = cache.NewMemoryStore()
@@ -168,23 +168,23 @@ func newQueryCache(cfg config.Config, logger *slog.Logger, verbose bool) *cache.
 
 // staticKeyHash returns the SHA-256 of the configured static API key.
 func staticKeyHash(cfg config.Config) string {
-	if cfg.APIKeySHA256 == "" && cfg.APIKey != "" {
-		return auth.HashKey(cfg.APIKey)
+	if cfg.Auth.APIKeySHA256 == "" && cfg.Auth.APIKey != "" {
+		return auth.HashKey(cfg.Auth.APIKey)
 	}
-	return cfg.APIKeySHA256
+	return cfg.Auth.APIKeySHA256
 }
 
 // applyQueryTimeout sets the configured per-query timeout on repo.
 func applyQueryTimeout(repo *repository.Repository, cfg config.Config) {
-	if cfg.QueryTimeoutSeconds > 0 {
-		repo.SetQueryTimeout(time.Duration(cfg.QueryTimeoutSeconds) * time.Second)
+	if cfg.Tuning.QueryTimeoutSeconds > 0 {
+		repo.SetQueryTimeout(time.Duration(cfg.Tuning.QueryTimeoutSeconds) * time.Second)
 	}
 }
 
 // openWriteRepo opens the write handles (one single-connection handle per
 // file), runs migrations and returns the repository on top of them.
 func openWriteRepo(cfg config.Config, logger *slog.Logger) (*engine.Storage, *repository.Repository, error) {
-	store, err := engine.OpenStorage(context.Background(), cfg.DBPath, engine.StorageOptions{
+	store, err := engine.OpenStorage(context.Background(), cfg.Storage.DBPath, engine.StorageOptions{
 		CacheMB:       cfg.SQLite.CacheMB,
 		MmapMB:        cfg.SQLite.MmapMB,
 		AttachCacheMB: cfg.SQLite.ROCacheMB,
@@ -193,13 +193,13 @@ func openWriteRepo(cfg config.Config, logger *slog.Logger) (*engine.Storage, *re
 		Shards:        shardRetention(cfg),
 		Logger:        logger,
 
-		CompactMain:             cfg.CompactMainOnStart,
-		CompactMainMaxLiveBytes: int64(cfg.CompactMainMaxLiveMB) << 20,
+		CompactMain:             cfg.Storage.CompactMainOnStart,
+		CompactMainMaxLiveBytes: int64(cfg.Storage.CompactMainMaxLiveMB) << 20,
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("open database: %w", err)
 	}
-	logger.Info("storage", "path", cfg.DBPath, "spans_file", store.Split(),
+	logger.Info("storage", "path", cfg.Storage.DBPath, "spans_file", store.Split(),
 		"mmap_mb", cfg.SQLite.MmapMB, "attach_mmap_mb", cfg.SQLite.ROMmapMB)
 	repo := repository.ForStorage(store)
 	applyQueryTimeout(repo, cfg)
@@ -209,7 +209,7 @@ func openWriteRepo(cfg config.Config, logger *slog.Logger) (*engine.Storage, *re
 // shardRetention returns the retention window of each family the writer
 // shards, or nil when SPANBARN_SHARDS is off.
 func shardRetention(cfg config.Config) engine.ShardRetention {
-	if !cfg.Shards {
+	if !cfg.Storage.Shards {
 		return nil
 	}
 	return engine.ShardRetention{
@@ -298,7 +298,7 @@ func startWriteSchedulers(ctx context.Context, wg *sync.WaitGroup, store *engine
 
 // openReadDB opens the read-only handle dashboard reads use.
 func openReadDB(cfg config.Config) (*engine.DB, error) {
-	return engine.OpenReadDB(cfg.DBPath, cfg.SQLite.ROCacheMB, cfg.SQLite.ROMmapMB)
+	return engine.OpenReadDB(cfg.Storage.DBPath, cfg.SQLite.ROCacheMB, cfg.SQLite.ROMmapMB)
 }
 
 // openQueryRepo opens the read-only DB used for dashboard reads.
@@ -317,7 +317,7 @@ func openQueryRepo(cfg config.Config) (*engine.DB, *repository.Repository, error
 // without shards keeps reading through db. Close the result after the
 // goroutines in wg have stopped.
 func startShardReaders(ctx context.Context, wg *sync.WaitGroup, cfg config.Config, db *engine.DB, repo *repository.Repository, logger *slog.Logger) *engine.ShardReaders {
-	rs := engine.NewShardReaders(db.DB, cfg.DBPath, cfg.SQLite.ROCacheMB, cfg.SQLite.ROMmapMB, logger)
+	rs := engine.NewShardReaders(db.DB, cfg.Storage.DBPath, cfg.SQLite.ROCacheMB, cfg.SQLite.ROMmapMB, logger)
 	repo.SetShardReaders(rs)
 	safeGo("shard-readers", wg, func() { rs.Run(ctx, 30*time.Second) })
 	return rs

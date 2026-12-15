@@ -48,7 +48,7 @@ func runReaderMode(cfg config.Config, logger *slog.Logger) error {
 	defer writeQueue.Close()
 	logger.Info("write queue connected")
 
-	eventSpool, err := spool.NewSpool(cfg.SpoolDir, cfg.MaxSpoolBytes)
+	eventSpool, err := spool.NewSpool(cfg.Storage.SpoolDir, cfg.Storage.MaxSpoolBytes)
 	if err != nil {
 		return fmt.Errorf("create spool: %w", err)
 	}
@@ -89,7 +89,7 @@ func runReaderMode(cfg config.Config, logger *slog.Logger) error {
 	sessions, userAuth, queryCache := read.sessions, read.users, read.cache
 	if roRepo != nil {
 		defer startShardReaders(readerCtx, &wg, cfg, read.db, roRepo, logger).Close()
-		logger.Info("read-only DB attached for dashboard", "path", cfg.DBPath)
+		logger.Info("read-only DB attached for dashboard", "path", cfg.Storage.DBPath)
 	}
 
 	authorizer := auth.NewAuthorizer(staticKeyHash(cfg), keyLookup, logger)
@@ -109,7 +109,7 @@ func runReaderMode(cfg config.Config, logger *slog.Logger) error {
 
 	opts := []api.ServerOption{api.WithAuthorizer(authorizer), api.WithTraceBuffer(traceBuffer), api.WithMetricsHandler(readerMetricsHandler), api.WithLogsHandler(readerLogsHandler)}
 	if roRepo != nil {
-		opts = append(opts, api.WithLogin(userAuth, cfg.RateLimit.LoginPerMinute, cfg.RateLimit.IngestPerMinute, cfg.RateLimit.APIPerMinute), api.WithRepository(roRepo), api.WithPaths(cfg.DBPath, cfg.SpoolDir), api.WithCache(queryCache),
+		opts = append(opts, api.WithLogin(userAuth, cfg.RateLimit.LoginPerMinute, cfg.RateLimit.IngestPerMinute, cfg.RateLimit.APIPerMinute), api.WithRepository(roRepo), api.WithPaths(cfg.Storage.DBPath, cfg.Storage.SpoolDir), api.WithCache(queryCache),
 			api.WithAdmission(newAdmission(roRepo, cfg, logger)))
 	}
 	apiServer := api.NewServerWithQuery(serverCfg, ingestHandler, querySvc, sessions, logger, opts...)
@@ -119,10 +119,10 @@ func runReaderMode(cfg config.Config, logger *slog.Logger) error {
 
 	// Self-metrics for reader/ingest pod: request rates, latency, spool depth, queue depth.
 	readerSelfRec := selfmetrics.NewRecorder()
-	readerSelfRec.RegisterGauge("spanbarn.spool.bytes", map[string]string{"dir": cfg.SpoolDir}, func() float64 {
+	readerSelfRec.RegisterGauge("spanbarn.spool.bytes", map[string]string{"dir": cfg.Storage.SpoolDir}, func() float64 {
 		return float64(eventSpool.Size())
 	})
-	readerSelfRec.RegisterGauge("spanbarn.spool.undecodable_lines", map[string]string{"dir": cfg.SpoolDir}, func() float64 {
+	readerSelfRec.RegisterGauge("spanbarn.spool.undecodable_lines", map[string]string{"dir": cfg.Storage.SpoolDir}, func() float64 {
 		return float64(eventSpool.Undecodable())
 	})
 	registerQueueDepthGauges(readerCtx, readerSelfRec, writeQueue)

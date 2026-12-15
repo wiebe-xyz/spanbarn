@@ -38,7 +38,7 @@ func openDataHandles(cfg config.Config, logger *slog.Logger, cleanup *closers) (
 	if err := applySeedKeys(repo, cfg, logger); err != nil {
 		return dataHandles{}, err
 	}
-	if cfg.AdminUsername != "" && cfg.AdminPassword != "" {
+	if cfg.Auth.AdminUsername != "" && cfg.Auth.AdminPassword != "" {
 		if err := bootstrapAdmin(repo, cfg, logger); err != nil {
 			return dataHandles{}, err
 		}
@@ -63,7 +63,7 @@ func startAlertRunner(ctx context.Context, wg *sync.WaitGroup, cleanup *closers,
 	notifier := alert.NewDefaultNotifier(alert.NotifierConfig{}, logger)
 	eval := alert.NewEvaluator(h.queryRepo, notifier, logger, ratio)
 	eval.SetTriggerWriter(h.repo)
-	eval.SetAggregateInterval(parseAggregationInterval(cfg.AggregationInterval))
+	eval.SetAggregateInterval(parseAggregationInterval(cfg.Tuning.AggregationInterval))
 	runner := alert.NewRunner(eval, h.queryRepo, time.Minute, logger)
 	runner.SetSLOEvaluator(alert.NewSLOEvaluator(h.queryRepo, h.repo, notifier, logger, ratio))
 	alertCtx, cancel := context.WithCancel(ctx)

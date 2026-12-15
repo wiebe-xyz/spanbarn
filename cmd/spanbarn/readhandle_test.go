@@ -27,14 +27,14 @@ func requireWired(t *testing.T, read readSide) {
 // 503 (#637, #639).
 func TestReadHandleRecoversOnceTheDatabaseCanBeOpened(t *testing.T) {
 	data := filepath.Join(t.TempDir(), "data")
-	cfg := config.Config{DBPath: filepath.Join(data, "spanbarn.db"), SQLite: config.SQLiteConfig{ROCacheMB: 2}}
+	cfg := config.Config{Storage: config.StorageConfig{DBPath: filepath.Join(data, "spanbarn.db")}, SQLite: config.SQLiteConfig{ROCacheMB: 2}}
 	// A file where the data directory belongs, so that no connection can open.
 	if err := os.WriteFile(data, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 
 	logger := slog.New(slog.DiscardHandler)
-	cfg.QueryTimeoutSeconds = 5
+	cfg.Tuning.QueryTimeoutSeconds = 5
 	read, err := openReadSide(cfg, nil, logger)
 	if err != nil {
 		t.Fatalf("open read side: %v", err)
@@ -53,7 +53,7 @@ func TestReadHandleRecoversOnceTheDatabaseCanBeOpened(t *testing.T) {
 	if err := os.Mkdir(data, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	store, err := engine.OpenStorage(context.Background(), cfg.DBPath, engine.StorageOptions{})
+	store, err := engine.OpenStorage(context.Background(), cfg.Storage.DBPath, engine.StorageOptions{})
 	if err != nil {
 		t.Fatalf("create database: %v", err)
 	}

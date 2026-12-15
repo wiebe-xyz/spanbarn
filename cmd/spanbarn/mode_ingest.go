@@ -25,13 +25,13 @@ import (
 // from the same DB (read-only) so reads survive a writer pod restart and the
 // dashboard stays alive during deploys.
 func runIngestMode(cfg config.Config, logger *slog.Logger) error {
-	if cfg.WriterURL == "" {
+	if cfg.Server.WriterURL == "" {
 		return fmt.Errorf("SPANBARN_WRITER_URL is required in ingest mode")
 	}
 
-	logger.Info("starting in ingest mode", "writer_url", cfg.WriterURL)
+	logger.Info("starting in ingest mode", "writer_url", cfg.Server.WriterURL)
 
-	eventSpool, err := spool.NewSpool(cfg.SpoolDir, cfg.MaxSpoolBytes)
+	eventSpool, err := spool.NewSpool(cfg.Storage.SpoolDir, cfg.Storage.MaxSpoolBytes)
 	if err != nil {
 		return fmt.Errorf("create spool: %w", err)
 	}
@@ -48,7 +48,7 @@ func runIngestMode(cfg config.Config, logger *slog.Logger) error {
 	ingestHandler.Start(context.Background())
 
 	var wg sync.WaitGroup
-	fwd := forward.New(eventSpool, cfg.WriterURL, cfg.APIKey, logger)
+	fwd := forward.New(eventSpool, cfg.Server.WriterURL, cfg.Auth.APIKey, logger)
 	safeGo("forwarder", &wg, func() { fwd.Run(ctx) })
 
 	// Open the writer's DB read-only so reads can be served when the writer
@@ -62,7 +62,7 @@ func runIngestMode(cfg config.Config, logger *slog.Logger) error {
 	roRepo, querySvc := read.repo, read.query
 	sessions, userAuth, queryCache := read.sessions, read.users, read.cache
 	if roRepo != nil {
-		logger.Info("read-only DB attached for failover reads", "path", cfg.DBPath)
+		logger.Info("read-only DB attached for failover reads", "path", cfg.Storage.DBPath)
 	}
 	authorizer := auth.NewAuthorizer(staticKeyHash(cfg), read.keys, logger)
 
@@ -80,7 +80,7 @@ func runIngestMode(cfg config.Config, logger *slog.Logger) error {
 
 	opts := []api.ServerOption{api.WithAuthorizer(authorizer), api.WithTraceBuffer(traceBuffer)}
 	if roRepo != nil {
-		opts = append(opts, api.WithLogin(userAuth, cfg.RateLimit.LoginPerMinute, cfg.RateLimit.IngestPerMinute, cfg.RateLimit.APIPerMinute), api.WithRepository(roRepo), api.WithPaths(cfg.DBPath, cfg.SpoolDir), api.WithCache(queryCache),
+		opts = append(opts, api.WithLogin(userAuth, cfg.RateLimit.LoginPerMinute, cfg.RateLimit.IngestPerMinute, cfg.RateLimit.APIPerMinute), api.WithRepository(roRepo), api.WithPaths(cfg.Storage.DBPath, cfg.Storage.SpoolDir), api.WithCache(queryCache),
 			api.WithAdmission(newAdmission(roRepo, cfg, logger)))
 	}
 	apiServer := api.NewServerWithQuery(serverCfg, ingestHandler, querySvc, sessions, logger, opts...)

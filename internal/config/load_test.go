@@ -24,24 +24,16 @@ func clearSpanbarnEnv(t *testing.T) {
 func TestLoadDefaultsPinned(t *testing.T) {
 	clearSpanbarnEnv(t)
 	want := Config{
-		Addr:                         ":8080",
-		DBPath:                       ".data/spanbarn.db",
-		SpoolDir:                     ".data/spool",
-		SessionTTLSeconds:            43200,
-		MaxBodyBytes:                 DefaultMaxBodyBytes,
-		IngestRejectDiskPct:          95,
-		SpanLedgerRecheckMinutes:     15,
-		CompactMainMaxLiveMB:         1024,
-		SlowThresholdMS:              500,
-		AggregationInterval:          "1m",
-		MetricRepeatHeartbeatSeconds: 300,
-		Environment:                  "development",
-		QueryTimeoutSeconds:          30,
-		ReadBudgetSeconds:            10,
-		CacheTTLSeconds:              30,
-		Mode:                         "standalone",
-		GRPCAddr:                     ":4317",
-		TrustProxy:                   false,
+		Server: ServerConfig{Addr: ":8080", Environment: "development", Mode: "standalone", GRPCAddr: ":4317", TrustProxy: false},
+		Storage: StorageConfig{
+			DBPath: ".data/spanbarn.db", SpoolDir: ".data/spool", MaxBodyBytes: DefaultMaxBodyBytes,
+			IngestRejectDiskPct: 95, SpanLedgerRecheckMinutes: 15, CompactMainMaxLiveMB: 1024,
+		},
+		Auth: AuthConfig{SessionTTLSeconds: 43200},
+		Tuning: TuningConfig{
+			SlowThresholdMS: 500, AggregationInterval: "1m", MetricRepeatHeartbeatSeconds: 300,
+			QueryTimeoutSeconds: 30, ReadBudgetSeconds: 10, CacheTTLSeconds: 30,
+		},
 		Retention: RetentionConfig{
 			AggregatedDays: 30, ErrorDays: 90, ErrorExemplarDays: 30, SlowSampleTraces: 10,
 			InterestingHours: 48, BoringMinutes: 30, MetricsDays: 7, LogHours: 24,
@@ -89,19 +81,31 @@ func TestLoadReadsEveryVariable(t *testing.T) {
 		t.Setenv(k, v)
 	}
 	got := Load()
-	flat := Config{
-		Addr: ":9", PublicURL: "https://pub", DBPath: "/d/db", SpoolDir: "/d/sp", APIKey: "k", APIKeySHA256: "h", SeedKeys: "[]",
-		AdminUsername: "adm", AdminPassword: "pw", AdminPasswordBcrypt: "bc", SessionTTLSeconds: 11, MaxBodyBytes: 12, MaxSpoolBytes: 13,
-		IngestRejectDiskPct: 14, SpanLedgerRecheckMinutes: 15, Shards: true, CompactMainOnStart: true, CompactMainMaxLiveMB: 16,
-		SlowThresholdMS: 17, AggregationInterval: "5m", MetricRepeatHeartbeatSeconds: 18,
-		AllowedOrigins: []string{"https://a", "https://b"}, TrustedProxies: []string{"10.0.0.0/8"},
-		Environment: "staging", MetricsToken: "mt", QueryTimeoutSeconds: 19, ReadBudgetSeconds: 20, RedisURL: "redis://c",
-		CacheTTLSeconds: 21, Mode: "reader", WriterURL: "http://w", GRPCAddr: ":9999", TrustProxy: false, E2EEnabled: true,
+	groups := []struct {
+		name      string
+		got, want any
+	}{
+		{"Server", got.Server, ServerConfig{
+			Addr: ":9", PublicURL: "https://pub", GRPCAddr: ":9999", Mode: "reader", WriterURL: "http://w", Environment: "staging",
+			AllowedOrigins: []string{"https://a", "https://b"}, TrustedProxies: []string{"10.0.0.0/8"}, TrustProxy: false,
+		}},
+		{"Storage", got.Storage, StorageConfig{
+			DBPath: "/d/db", SpoolDir: "/d/sp", MaxBodyBytes: 12, MaxSpoolBytes: 13, IngestRejectDiskPct: 14,
+			SpanLedgerRecheckMinutes: 15, Shards: true, CompactMainOnStart: true, CompactMainMaxLiveMB: 16,
+		}},
+		{"Auth", got.Auth, AuthConfig{
+			APIKey: "k", APIKeySHA256: "h", SeedKeys: "[]", AdminUsername: "adm", AdminPassword: "pw", AdminPasswordBcrypt: "bc",
+			SessionTTLSeconds: 11, MetricsToken: "mt", E2EEnabled: true,
+		}},
+		{"Tuning", got.Tuning, TuningConfig{
+			SlowThresholdMS: 17, AggregationInterval: "5m", MetricRepeatHeartbeatSeconds: 18, QueryTimeoutSeconds: 19,
+			ReadBudgetSeconds: 20, RedisURL: "redis://c", CacheTTLSeconds: 21,
+		}},
 	}
-	flat.Retention, flat.OIDC, flat.Self, flat.BugBarn, flat.FunnelBarn, flat.BrandTrace = got.Retention, got.OIDC, got.Self, got.BugBarn, got.FunnelBarn, got.BrandTrace
-	flat.TraceBuffer, flat.SQLite, flat.SpanRollup, flat.Queue, flat.RateLimit = got.TraceBuffer, got.SQLite, got.SpanRollup, got.Queue, got.RateLimit
-	if !reflect.DeepEqual(got, flat) {
-		t.Errorf("flat fields differ\n got: %+v\nwant: %+v", got, flat)
+	for _, g := range groups {
+		if !reflect.DeepEqual(g.got, g.want) {
+			t.Errorf("%s differs\n got: %+v\nwant: %+v", g.name, g.got, g.want)
+		}
 	}
 }
 
@@ -207,15 +211,15 @@ func TestDefaultPostLogoutRedirect(t *testing.T) {
 
 func TestTrustProxyFollowsTheEnvironmentUnlessSet(t *testing.T) {
 	clearSpanbarnEnv(t)
-	if Load().TrustProxy {
+	if Load().Server.TrustProxy {
 		t.Error("development: TrustProxy on, want off")
 	}
 	t.Setenv("SPANBARN_ENVIRONMENT", "production")
-	if !Load().TrustProxy {
+	if !Load().Server.TrustProxy {
 		t.Error("production: TrustProxy off, want on")
 	}
 	t.Setenv("SPANBARN_TRUST_PROXY", "false")
-	if Load().TrustProxy {
+	if Load().Server.TrustProxy {
 		t.Error("production with SPANBARN_TRUST_PROXY=false: TrustProxy on, want off")
 	}
 }

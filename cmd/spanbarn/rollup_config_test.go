@@ -29,7 +29,7 @@ var notMappedFromRetentionConfig = map[string]bool{
 // difference. A new window added without its mapping now fails here.
 func TestRetentionConfigFromMapsEveryWindow(t *testing.T) {
 	cfg := config.Config{
-		DBPath: "/tmp/spanbarn.db",
+		Storage: config.StorageConfig{DBPath: "/tmp/spanbarn.db"},
 		Retention: config.RetentionConfig{
 			InterestingHours:      11,
 			BoringMinutes:         12,
@@ -55,7 +55,7 @@ func TestRetentionConfigFromMapsEveryWindow(t *testing.T) {
 			BallastMB:             256,
 			CompactBucketsPerPass: 12,
 		},
-		SlowThresholdMS: 500,
+		Tuning: config.TuningConfig{SlowThresholdMS: 500},
 	}
 
 	got := retentionConfigFrom(cfg)
@@ -84,7 +84,7 @@ func TestRetentionConfigFromMapsEveryWindow(t *testing.T) {
 // TestNewRollupCompactorUsesConfiguredBudget: the compactor's pass size is the
 // knob that keeps a backfill's write-lock holds short on a full volume.
 func TestNewRollupCompactorUsesConfiguredBudget(t *testing.T) {
-	cfg := config.Config{DBPath: "/tmp/spanbarn.db"}
+	cfg := config.Config{Storage: config.StorageConfig{DBPath: "/tmp/spanbarn.db"}}
 	cfg.Retention.CompactBucketsPerPass = 7
 
 	c := newRollupCompactor(nil, cfg, nil)

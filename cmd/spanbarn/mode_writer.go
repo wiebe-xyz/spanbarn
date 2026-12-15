@@ -159,13 +159,13 @@ func (w *writerMode) wireAPI() {
 	w.cleanup.addClose(queryCache)
 
 	serverCfg := serverConfigFrom(cfg)
-	serverCfg.MetricsToken = cfg.MetricsToken
+	serverCfg.MetricsToken = cfg.Auth.MetricsToken
 	// No ingest handler — OTLP goes to the reader pod per ingress rules.
 	w.apiServer = api.NewServerWithQuery(serverCfg, nil, w.querySvc, sessions, logger,
 		api.WithRepository(w.repo),
 		api.WithLogin(userAuth, cfg.RateLimit.LoginPerMinute, cfg.RateLimit.IngestPerMinute, cfg.RateLimit.APIPerMinute),
 		api.WithAuthorizer(w.authorizer),
-		api.WithPaths(cfg.DBPath, cfg.SpoolDir),
+		api.WithPaths(cfg.Storage.DBPath, cfg.Storage.SpoolDir),
 		api.WithCache(w.querySvc.Cache()),
 	)
 	if oidcClient := buildOIDCClient(cfg, logger); oidcClient != nil {
@@ -199,7 +199,7 @@ func (w *writerMode) connectQueue() error {
 
 // startAggregation builds the span and metric accumulators.
 func (w *writerMode) startAggregation() {
-	aggInterval := parseAggregationInterval(w.cfg.AggregationInterval)
+	aggInterval := parseAggregationInterval(w.cfg.Tuning.AggregationInterval)
 	w.accumulator = aggregation.NewAccumulator(w.repo, aggInterval, 30*time.Second, w.logger)
 	w.spanRollups = newSpanRollups(w.repo, w.cfg, w.logger)
 	w.accumulator.SetSpanRollups(w.spanRollups)
@@ -255,7 +255,7 @@ func (w *writerMode) startQueueWorker() {
 	rw := worker.NewRedisWorker(w.writeQueue, &workerRepoAdapter{repo: w.repo}, w.logger)
 	rw.SetAccumulator(w.accumulator)
 	rw.SetConfig(worker.WorkerConfig{
-		SlowThresholdUs: int64(cfg.SlowThresholdMS) * 1000,
+		SlowThresholdUs: int64(cfg.Tuning.SlowThresholdMS) * 1000,
 		BoringRetention: time.Duration(cfg.Retention.BoringMinutes) * time.Minute,
 	})
 	rw.SetBoringPolicy(boringPolicy)

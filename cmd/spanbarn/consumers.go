@@ -158,7 +158,7 @@ func newStagingFlusher(cfg config.Config, queryRepo, repo *repository.Repository
 	flusher := worker.NewStagingFlusher(queryRepo, repo, worker.StagingFlusherConfig{
 		Window:          time.Duration(cfg.TraceBuffer.WindowSeconds) * time.Second,
 		MaxAge:          time.Duration(cfg.TraceBuffer.StagingMaxAgeSeconds) * time.Second,
-		SlowThresholdUs: int64(cfg.SlowThresholdMS) * 1000,
+		SlowThresholdUs: int64(cfg.Tuning.SlowThresholdMS) * 1000,
 		BoringRetention: time.Duration(cfg.Retention.BoringMinutes) * time.Minute,
 	}, logger)
 	flusher.SetAccumulator(acc)
@@ -172,6 +172,6 @@ func newStagingFlusher(cfg config.Config, queryRepo, repo *repository.Repository
 
 // filteredRawMetrics is repo's raw metrics insert behind the repeat filter.
 func filteredRawMetrics(cfg config.Config, repo *repository.Repository) *aggregation.FilteredMetricWriter {
-	heartbeat := time.Duration(cfg.MetricRepeatHeartbeatSeconds) * time.Second
+	heartbeat := time.Duration(cfg.Tuning.MetricRepeatHeartbeatSeconds) * time.Second
 	return aggregation.NewFilteredMetricWriter(repo, aggregation.NewMetricRepeatFilter(heartbeat))
 }

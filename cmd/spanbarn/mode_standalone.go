@@ -100,13 +100,13 @@ func (s *standaloneMode) openDatabases() error {
 // openIngest builds the spool and the OTLP span, metric and log handlers.
 func (s *standaloneMode) openIngest() error {
 	cfg, logger := s.cfg, s.logger
-	eventSpool, err := spool.NewSpool(cfg.SpoolDir, cfg.MaxSpoolBytes)
+	eventSpool, err := spool.NewSpool(cfg.Storage.SpoolDir, cfg.Storage.MaxSpoolBytes)
 	if err != nil {
 		return fmt.Errorf("create spool: %w", err)
 	}
 	s.eventSpool = eventSpool
 	s.cleanup.addClose(eventSpool)
-	logger.Info("spool", "dir", cfg.SpoolDir)
+	logger.Info("spool", "dir", cfg.Storage.SpoolDir)
 
 	ingestQueue := ingest.NewQueue(32768)
 	s.ingestHandler = ingest.NewHandler(ingestQueue, eventSpool, 5*time.Millisecond, logger)
@@ -120,7 +120,7 @@ func (s *standaloneMode) openIngest() error {
 	// The self-metrics recorder exists before the accumulator runs so the
 	// persist callback is set before Run starts (startIngest).
 	s.selfRec = selfmetrics.NewRecorder()
-	s.metricAccumulator = aggregation.NewMetricAccumulator(s.repo, parseAggregationInterval(cfg.AggregationInterval), 30*time.Second, logger)
+	s.metricAccumulator = aggregation.NewMetricAccumulator(s.repo, parseAggregationInterval(cfg.Tuning.AggregationInterval), 30*time.Second, logger)
 	s.metricAccumulator.SetOnPersist(s.selfRec.AddRollups)
 	s.metricsHandler.SetRollupSink(s.metricAccumulator)
 	return nil
@@ -151,7 +151,7 @@ func (s *standaloneMode) startIngest() {
 // startWorker starts the spool worker with the span aggregator and rollups, and
 // the checkpoint loop.
 func (s *standaloneMode) startWorker() {
-	aggregator := aggregation.NewAggregator(s.repo, parseAggregationInterval(s.cfg.AggregationInterval), s.logger)
+	aggregator := aggregation.NewAggregator(s.repo, parseAggregationInterval(s.cfg.Tuning.AggregationInterval), s.logger)
 	s.worker = worker.NewWorker(s.eventSpool, &workerRepoAdapter{repo: s.repo}, s.logger)
 	s.worker.SetAggregator(aggregator)
 	var workerCtx context.Context
@@ -206,7 +206,7 @@ func (s *standaloneMode) wireAPI() {
 	s.cleanup.addClose(queryCache)
 
 	serverCfg := serverConfigFrom(cfg)
-	serverCfg.MetricsToken = cfg.MetricsToken
+	serverCfg.MetricsToken = cfg.Auth.MetricsToken
 	// Trace buffer: same tail-based sampling the reader applies. Without it,
 	// single-node installs silently ingest everything unsampled and every
 	// ingest.sample_ratio.* setting reads back fine while doing nothing.
@@ -218,7 +218,7 @@ func (s *standaloneMode) wireAPI() {
 		api.WithLogin(userAuth, cfg.RateLimit.LoginPerMinute, cfg.RateLimit.IngestPerMinute, cfg.RateLimit.APIPerMinute),
 		api.WithAuthorizer(authorizer),
 		api.WithTraceBuffer(s.traceBuffer),
-		api.WithPaths(cfg.DBPath, cfg.SpoolDir),
+		api.WithPaths(cfg.Storage.DBPath, cfg.Storage.SpoolDir),
 		api.WithCache(s.querySvc.Cache()),
 		api.WithMetricsHandler(s.metricsHandler),
 		api.WithLogsHandler(s.logsHandler),
@@ -235,7 +235,7 @@ func (s *standaloneMode) wireAPI() {
 // startSelfMetrics has SpanBarn report its own OTLP metrics for dogfooding.
 func (s *standaloneMode) startSelfMetrics() {
 	selfRec := s.selfRec
-	selfRec.RegisterGauge("spanbarn.spool.bytes", map[string]string{"dir": s.cfg.SpoolDir}, func() float64 {
+	selfRec.RegisterGauge("spanbarn.spool.bytes", map[string]string{"dir": s.cfg.Storage.SpoolDir}, func() float64 {
 		return float64(s.eventSpool.Size())
 	})
 	registerTraceBufferGauges(selfRec, s.traceBuffer)
