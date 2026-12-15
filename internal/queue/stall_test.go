@@ -88,15 +88,32 @@ func watchWith(stats WindowStats, buf *bytes.Buffer, clock *time.Time) (*StallWa
 func TestStallWatchStaysQuietBelowTheThresholds(t *testing.T) {
 	var buf bytes.Buffer
 	clock := time.Date(2026, 12, 12, 4, 0, 0, 0, time.UTC)
-	w, _ := watchWith(WindowStats{Commands: 900, Errors: 10, Timeouts: 10, MaxMs: 5000}, &buf, &clock)
+	w, _ := watchWith(WindowStats{Commands: 900, Errors: 10, Timeouts: 10, MaxMs: 30000}, &buf, &clock)
 	if w.Check() || buf.Len() != 0 {
 		t.Errorf("alerted at the thresholds (not over them): %q", buf.String())
 	}
 }
 
+// Production on 2026-12-13 and 14 (#693) held round trips of 6 to 13 s with no
+// failed command and at most four failed commands in an hour. The retries
+// absorbed those, so they file nothing.
+func TestStallWatchStaysQuietOnAStallTheRetriesAbsorbed(t *testing.T) {
+	for name, stats := range map[string]WindowStats{
+		"slow success": {Commands: 1051, MaxMs: 12890},
+		"few failures": {Commands: 18095, Errors: 4, Timeouts: 4, MaxMs: 9846},
+	} {
+		var buf bytes.Buffer
+		clock := time.Date(2026, 12, 14, 19, 23, 0, 0, time.UTC)
+		w, _ := watchWith(stats, &buf, &clock)
+		if w.Check() || buf.Len() != 0 {
+			t.Errorf("%s: alerted on an absorbed stall: %q", name, buf.String())
+		}
+	}
+}
+
 func TestStallWatchAlertsOnASlowRoundTripOrManyTimeouts(t *testing.T) {
 	for name, stats := range map[string]WindowStats{
-		"slow":     {Commands: 100, MaxMs: 5001},
+		"slow":     {Commands: 100, MaxMs: 30001},
 		"timeouts": {Commands: 100, Errors: 11, Timeouts: 11, MaxMs: 3000},
 	} {
 		var buf bytes.Buffer

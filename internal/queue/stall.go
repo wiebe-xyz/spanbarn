@@ -17,10 +17,14 @@ type StallThresholds struct {
 	TimeoutsPerHour int64
 }
 
-// DefaultStallThresholds is the starting point set on 2026-12-12: a round trip
-// over 5 s, or more than 10 timeouts in an hour. Recalibrate from a week of the
-// spanbarn.queue.* self-metrics.
-var DefaultStallThresholds = StallThresholds{MaxRoundTrip: 5 * time.Second, TimeoutsPerHour: 10}
+// DefaultStallThresholds is a round trip over 30 s, or more than 10 timeouts in
+// an hour. The window times a whole command, retries included, so a round trip
+// of 5 to 13 s is a stall the client's retries absorbed: the command succeeded.
+// The first values (2026-12-12) were 5 s and 10; two days of production events
+// showed fifteen alerts on absorbed stalls with at most four failed commands in
+// the hour (#693). Past 30 s a command has used up most of its retry budget, so
+// it alerts even when it finally succeeds.
+var DefaultStallThresholds = StallThresholds{MaxRoundTrip: 30 * time.Second, TimeoutsPerHour: 10}
 
 const (
 	stallWindow = time.Hour

@@ -50,7 +50,7 @@ func TestLoadDefaultsPinned(t *testing.T) {
 		TraceBuffer: TraceBufferConfig{WindowSeconds: 90, MaxSpans: 50000, TTLSeconds: 600, RootGraceSeconds: 30, MinPerHour: 1, StagingMaxAgeSeconds: 900},
 		SQLite:      SQLiteConfig{CacheMB: 256, MmapMB: 2048, ROCacheMB: 32, ROMmapMB: 1024},
 		SpanRollup:  SpanRollupConfig{Enabled: true, MaxNames: 300, MaxServices: 200, EdgeMaxTargets: 200, HTTPStatus: true, Reads: true},
-		Queue:       QueueConfig{StallMS: 5000, StallTimeoutsPerHour: 10},
+		Queue:       QueueConfig{StallMS: 30000, StallTimeoutsPerHour: 10},
 		RateLimit:   RateLimitConfig{LoginPerMinute: 10, IngestPerMinute: 1000, APIPerMinute: 300},
 	}
 	if got := Load(); !reflect.DeepEqual(got, want) {
