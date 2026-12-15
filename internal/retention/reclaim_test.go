@@ -158,3 +158,65 @@ func TestPressuredTickIsShorter(t *testing.T) {
 		t.Errorf("interval = %v, want the configured 5s", got)
 	}
 }
+
+// cutoffRecorder wraps the span and signal repositories and records the cutoffs
+// the reclaim loop passes to the deletes that take an error cutoff.
+type cutoffRecorder struct {
+	SpanLifecycleRepo
+	SignalRetentionRepo
+	logsCutoff, logsErrorCutoff        time.Time
+	summariesCutoff, summariesErrorCut time.Time
+}
+
+func (c *cutoffRecorder) DeleteLogsOlderThan(_ context.Context, cutoff, errorLogCutoff time.Time) (int64, error) {
+	c.logsCutoff, c.logsErrorCutoff = cutoff, errorLogCutoff
+	return 0, nil
+}
+
+func (c *cutoffRecorder) DeleteTraceSummariesOlderThan(_ context.Context, cutoff, errorCutoff time.Time) (int64, error) {
+	c.summariesCutoff, c.summariesErrorCut = cutoff, errorCutoff
+	return 0, nil
+}
+
+func (c *cutoffRecorder) DeleteSpansOlderThan(time.Time) (int64, error) { return 0, nil }
+
+func (c *cutoffRecorder) DeleteMetricsOlderThan(context.Context, time.Time) (int64, error) {
+	return 0, nil
+}
+
+// TestReclaimKeepsEachErrorWindowOnItsOwnTable pins which retention window the
+// emergency loop hands each delete. Error logs are kept for the error-log
+// window and error trace summaries for the error window, whatever the shortened
+// raw cutoff is. The two windows are set apart (30 and 90 days), so swapping
+// them, or passing the raw cutoff where an error window belongs, changes a
+// cutoff by weeks and fails here.
+func TestReclaimKeepsEachErrorWindowOnItsOwnTable(t *testing.T) {
+	cfg := Config{
+		InterestingRetentionHours: 48,
+		ErrorRetentionDays:        90,
+		ErrorLogRetentionDays:     30,
+		AggregateRetentionDays:    365,
+	}
+	worker, _ := setupDiskWorker(t, cfg)
+	rec := &cutoffRecorder{}
+	worker.phases.spans = rec
+	worker.phases.signals = rec
+
+	raw := time.Now().UTC().Add(-15 * time.Minute)
+	if _, err := worker.evictOlderThan(context.Background(), worker.cfg, raw); err != nil {
+		t.Fatalf("evictOlderThan: %v", err)
+	}
+
+	now := time.Now().UTC()
+	near := func(name string, got time.Time, want time.Duration) {
+		t.Helper()
+		if d := now.Add(-want).Sub(got); d < -time.Minute || d > time.Minute {
+			t.Errorf("%s = %s ago, want about %s ago", name, now.Sub(got).Round(time.Hour), want)
+		}
+	}
+	near("error log cutoff", rec.logsErrorCutoff, 30*24*time.Hour)
+	near("error trace summary cutoff", rec.summariesErrorCut, 90*24*time.Hour)
+	if !rec.logsCutoff.Equal(raw) || !rec.summariesCutoff.Equal(raw) {
+		t.Errorf("raw cutoff passed as logs %s, summaries %s; want %s for both", rec.logsCutoff, rec.summariesCutoff, raw)
+	}
+}
