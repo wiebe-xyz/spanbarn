@@ -12,6 +12,11 @@ type liveTailHandler struct {
 	broadcaster *livetail.Broadcaster
 }
 
+// register mounts the live tail stream; wrap adds the auth.
+func (h *liveTailHandler) register(mux *http.ServeMux, wrap func(http.Handler) http.Handler) {
+	mux.Handle("/api/v1/spans/live", wrap(h))
+}
+
 func (h *liveTailHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed", "")

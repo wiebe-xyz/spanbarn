@@ -37,6 +37,12 @@ type alertHandlers struct {
 	svc *service.AlertService
 }
 
+// register mounts the alert endpoints; wrap adds the rate limit and the auth.
+func (h *alertHandlers) register(mux *http.ServeMux, wrap func(http.Handler) http.Handler) {
+	mux.Handle("/api/v1/alerts", wrap(h))
+	mux.Handle("/api/v1/alerts/", wrap(h))
+}
+
 type alertRequest struct {
 	ProjectID        int64             `json:"projectId"`
 	Environment      string            `json:"environment"`

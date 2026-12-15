@@ -26,6 +26,12 @@ type projectHandlers struct {
 	cache    *cache.Cache
 }
 
+// register mounts the project endpoints; wrap adds the rate limit and the auth.
+func (h *projectHandlers) register(mux *http.ServeMux, wrap func(http.Handler) http.Handler) {
+	mux.Handle("/api/v1/projects", wrap(h))
+	mux.Handle("/api/v1/projects/", wrap(h))
+}
+
 // projectIDHandler handles a request addressed to one project.
 type projectIDHandler func(w http.ResponseWriter, r *http.Request, id int64)
 

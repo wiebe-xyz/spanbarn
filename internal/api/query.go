@@ -15,6 +15,60 @@ type queryHandlers struct {
 	svc *service.QueryService
 }
 
+// register mounts the trace, service, dashboard and prompt query endpoints.
+// Every route runs as apiRL(auth(cache(handler))); a nil cache leaves the
+// response uncached, which detail endpoints want.
+func (h *queryHandlers) register(mux *http.ServeMux, env *routeEnv) {
+	cache60 := func(next http.Handler) http.Handler { return cacheMiddleware(60, next) }
+	read, session := env.readAuth, env.sessionAuth
+
+	routes := []struct {
+		path  string
+		auth  func(http.Handler) http.Handler
+		cache func(http.Handler) http.Handler
+		h     http.Handler
+	}{
+		{"/api/v1/services", read, cache60, http.HandlerFunc(h.handleServices)},
+		{"/api/v1/services/", read, cache60, h},
+		{"/api/v1/traces", read, cache60, http.HandlerFunc(h.handleTraces)},
+		{"/api/v1/spans/search", read, cache60, http.HandlerFunc(h.handleSpanSearch)},
+		{"/api/v1/traces/groups", read, nil, http.HandlerFunc(h.handleTraceGroups)},
+		{"/api/v1/traces/", read, nil, http.HandlerFunc(h.handleTraceDetail)},
+		{"/api/v1/trace-health/orphan-spans", read, cache60, http.HandlerFunc(h.handleOrphanSpans)},
+		{"/api/v1/trace-health/rootless-traces", read, cache60, http.HandlerFunc(h.handleRootlessTraces)},
+		{"/api/v1/trace-health/single-span-traces", read, cache60, http.HandlerFunc(h.handleSingleSpanTraces)},
+		{"/api/v1/trace-health/span-names", read, cache60, http.HandlerFunc(h.handleSpanNames)},
+		{"/api/v1/attributes", read, cache60, http.HandlerFunc(h.handleAttributes)},
+		{"/api/v1/attributes/compare", read, cache60, http.HandlerFunc(h.handleAttributeCompare)},
+		{"/api/v1/heatmap", read, cache60, http.HandlerFunc(h.handleHeatmap)},
+		{"/api/v1/environments", read, cache60, http.HandlerFunc(h.handleEnvironments)},
+		{"/api/v1/analyze", read, cache60, http.HandlerFunc(h.handleAnalyze)},
+		{"/api/v1/analyze/series", read, cache60, http.HandlerFunc(h.handleAnalyzeSeries)},
+		{"/api/v1/dependencies", read, cache60, http.HandlerFunc(h.handleDependencies)},
+		{"/api/v1/dependencies/traces", read, cache60, http.HandlerFunc(h.handleDependencyTraces)},
+		{"/api/v1/database", read, cache60, http.HandlerFunc(h.handleDatabaseQueries)},
+		{"/api/v1/database/detail", read, nil, http.HandlerFunc(h.handleDatabaseQueryDetail)},
+		{"/api/v1/prompts", read, cache60, http.HandlerFunc(h.handlePrompts)},
+		{"/api/v1/span-ledger", read, cache60, http.HandlerFunc(h.handleSpanLedger)},
+		{"/api/v1/prompts/detail", read, nil, http.HandlerFunc(h.handlePromptDetail)},
+		{"/api/v1/service-map", read, cache60, http.HandlerFunc(h.handleServiceMap)},
+		{"/api/v1/dashboard/counts", read, cache60, http.HandlerFunc(h.handleDashboardCounts)},
+		{"/api/v1/dashboard/percentiles", read, cache60, http.HandlerFunc(h.handleDashboardPercentiles)},
+		{"/api/v1/dashboard/heatmap", read, cache60, http.HandlerFunc(h.handleDashboardHeatmap)},
+		// Web vitals are RUM aggregates that the query service does not scope by
+		// project, so they stay session-only (not exposed by the read-key CLI).
+		{"/api/v1/web-vitals", session, cache60, http.HandlerFunc(h.handleWebVitals)},
+		{"/api/v1/web-vitals/timeseries", session, cache60, http.HandlerFunc(h.handleWebVitalsTimeseries)},
+	}
+	for _, r := range routes {
+		next := r.h
+		if r.cache != nil {
+			next = r.cache(next)
+		}
+		mux.Handle(r.path, env.apiRL(r.auth(next)))
+	}
+}
+
 func (h *queryHandlers) handleServices(w http.ResponseWriter, r *http.Request) {
 	ctx, span := apiTracer.Start(r.Context(), "api.query.services")
 	defer span.End()

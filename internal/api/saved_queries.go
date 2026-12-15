@@ -14,6 +14,12 @@ type savedQueryHandlers struct {
 	svc *service.SavedQueryService
 }
 
+// register mounts the saved query endpoints; wrap adds the rate limit and the auth.
+func (h *savedQueryHandlers) register(mux *http.ServeMux, wrap func(http.Handler) http.Handler) {
+	mux.Handle("/api/v1/saved-queries", wrap(h))
+	mux.Handle("/api/v1/saved-queries/", wrap(h))
+}
+
 func (h *savedQueryHandlers) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimSuffix(r.URL.Path, "/")
 

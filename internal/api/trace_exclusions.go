@@ -13,6 +13,12 @@ type traceExclusionHandlers struct {
 	svc *service.TraceExclusionService
 }
 
+// register mounts the trace exclusion endpoints; wrap adds the rate limit and the auth.
+func (h *traceExclusionHandlers) register(mux *http.ServeMux, wrap func(http.Handler) http.Handler) {
+	mux.Handle("/api/v1/trace-exclusions", wrap(h))
+	mux.Handle("/api/v1/trace-exclusions/", wrap(h))
+}
+
 func (h *traceExclusionHandlers) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimSuffix(r.URL.Path, "/")
 	parts := strings.Split(strings.TrimPrefix(path, "/"), "/")

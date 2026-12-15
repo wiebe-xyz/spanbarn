@@ -9,6 +9,11 @@ import (
 
 type keyRejectionHandlers struct{ svc *service.KeyRejectionService }
 
+// register mounts the rejected-key listing; wrap adds the rate limit and the auth.
+func (h *keyRejectionHandlers) register(mux *http.ServeMux, wrap func(http.Handler) http.Handler) {
+	mux.Handle("/api/v1/apikey-rejections", wrap(h))
+}
+
 type keyRejectionResponse struct {
 	Fingerprint string `json:"fingerprint"`
 	Reason      string `json:"reason"`

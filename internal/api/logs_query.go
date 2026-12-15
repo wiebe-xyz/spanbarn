@@ -13,6 +13,16 @@ type logsQueryHandlers struct {
 	svc *service.LogsService
 }
 
+// register mounts the logs endpoints. read adds the rate limit and the auth
+// that admits a read key; session does the same for a web session only, which
+// pinned traces need because they are per-user state.
+func (h *logsQueryHandlers) register(mux *http.ServeMux, read, session func(http.Handler) http.Handler) {
+	mux.Handle("/api/v1/logs", read(http.HandlerFunc(h.handleLogs)))
+	mux.Handle("/api/v1/logs/histogram", read(http.HandlerFunc(h.handleLogsHistogram)))
+	mux.Handle("/api/v1/pinned-traces", session(http.HandlerFunc(h.handlePinnedTraces)))
+	mux.Handle("/api/v1/pinned-traces/", session(http.HandlerFunc(h.handlePinnedTraces)))
+}
+
 type logEntryJSON struct {
 	ID             int64           `json:"id"`
 	TraceID        string          `json:"traceId"`
