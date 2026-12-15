@@ -1,78 +1,18 @@
 import type { ReactElement } from 'react'
-import React, { useEffect, useState, Fragment } from 'react'
+import React, { useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import type { TraceDetail, LogEntry } from '../api/types'
 import { SpanWaterfall } from '../components/SpanWaterfall'
+import { TraceLogsPanel } from '../traces/TraceLogsPanel'
 import { formatDuration } from '../traces/spanTree'
-import { api } from '../api/client'
-import { TRACE_PANEL_COLORS, severityColor, severityLabel } from '../utils/severity'
+import { usePinnedTrace } from '../traces/usePinnedTrace'
+import { useTrace } from '../traces/useTrace'
 
 export function TraceDetailPage(): ReactElement {
   const { traceId } = useParams<{ traceId: string }>()
   const navigate = useNavigate()
-  const [trace, setTrace] = useState<TraceDetail | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+  const { trace, loading, error } = useTrace(traceId)
+  const { pinned, pinLabel, pinning, toggle: handlePin } = usePinnedTrace(traceId, trace?.name)
   const [copied, setCopied] = useState(false)
-
-  // Logs panel state
-  const [logs, setLogs] = useState<LogEntry[]>([])
-  const [logsTotal, setLogsTotal] = useState(0)
-  const [logsLoading, setLogsLoading] = useState(true)
-  const [expandedLogIds, setExpandedLogIds] = useState<Set<number>>(new Set())
-
-  // Pin state
-  const [pinned, setPinned] = useState(false)
-  const [pinLabel, setPinLabel] = useState('')
-  const [pinning, setPinning] = useState(false)
-
-  const apiBase = '/api/v1'
-
-  useEffect(() => {
-    if (!traceId) return
-    fetch(`${apiBase}/traces/${traceId}`)
-      .then((r) => {
-        if (!r.ok) throw new Error(`HTTP ${r.status}`)
-        return r.json()
-      })
-      .then((data: TraceDetail) => {
-        setTrace(data)
-        setError(null)
-      })
-      .catch((err) => {
-        setError(err instanceof Error ? err.message : 'Failed to load trace')
-      })
-      .finally(() => {
-        setLoading(false)
-      })
-  }, [traceId])
-
-  // Fetch logs for this trace
-  useEffect(() => {
-    if (!traceId) return
-    const now = new Date()
-    const from = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000).toISOString()
-    const to = now.toISOString()
-    void api.getLogs({ traceId, from, to, limit: 200 })
-      .then((resp) => {
-        setLogs(resp?.logs ?? [])
-        setLogsTotal(resp?.total ?? 0)
-      })
-      .catch(() => {})
-      .finally(() => setLogsLoading(false))
-  }, [traceId])
-
-  // Check pin status
-  useEffect(() => {
-    if (!traceId) return
-    void api.getPinnedTraces().then((resp) => {
-      const found = resp?.pinned?.find((p) => p.traceId === traceId)
-      if (found) {
-        setPinned(true)
-        setPinLabel(found.label)
-      }
-    }).catch(() => {})
-  }, [traceId])
 
   const copyTraceId = async () => {
     if (!traceId) return
@@ -83,36 +23,6 @@ export function TraceDetailPage(): ReactElement {
     } catch {
       /* clipboard not available */
     }
-  }
-
-  const handlePin = async () => {
-    if (!traceId) return
-    setPinning(true)
-    try {
-      if (pinned) {
-        await api.unpinTrace(traceId)
-        setPinned(false)
-        setPinLabel('')
-      } else {
-        const label = trace?.name || traceId.slice(0, 8)
-        await api.pinTrace(traceId, label)
-        setPinned(true)
-        setPinLabel(label)
-      }
-    } catch {
-      // ignore
-    } finally {
-      setPinning(false)
-    }
-  }
-
-  const toggleLogExpand = (id: number) => {
-    setExpandedLogIds((prev) => {
-      const next = new Set(prev)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
   }
 
   const onBack = () => void navigate('/traces')
@@ -240,93 +150,7 @@ export function TraceDetailPage(): ReactElement {
         <SpanWaterfall spans={trace.spans} totalDurationUs={trace.durationUs} />
       </div>
 
-      {/* Logs panel */}
-      <div style={{ marginTop: 24 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-          <h2 style={{ fontSize: 14, fontWeight: 600, margin: 0 }}>
-            Logs
-          </h2>
-          {!logsLoading && (
-            <span style={{ fontSize: 11, color: '#9ca3af' }}>
-              {logsTotal > 0 ? `${logsTotal} matching` : 'none found'}
-            </span>
-          )}
-        </div>
-
-        {logsLoading ? (
-          <div style={{ padding: '1rem', color: '#9ca3af', fontSize: 13 }}>Loading logs…</div>
-        ) : logs.length === 0 ? (
-          <div style={{ padding: '0.75rem', color: '#9ca3af', fontSize: 13, border: '1px solid #1f2937', borderRadius: 6 }}>
-            No logs found for this trace.
-          </div>
-        ) : (
-          <div style={{ border: '1px solid #1f2937', borderRadius: 6, overflow: 'hidden' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8125rem', tableLayout: 'fixed' }}>
-              <colgroup>
-                <col style={{ width: '130px' }} />
-                <col style={{ width: '56px' }} />
-                <col style={{ width: 'auto' }} />
-              </colgroup>
-              <tbody>
-                {logs.map((log) => {
-                  const expanded = expandedLogIds.has(log.id)
-                  return (
-                    <Fragment key={log.id}>
-                      <tr
-                        onClick={() => toggleLogExpand(log.id)}
-                        style={{ cursor: 'pointer', borderBottom: expanded ? 'none' : '1px solid #1f2937' }}
-                        onMouseEnter={(e) => (e.currentTarget.style.background = 'rgba(255,255,255,0.03)')}
-                        onMouseLeave={(e) => (e.currentTarget.style.background = '')}
-                      >
-                        <td style={{ padding: '0.3rem 0.6rem', color: '#6b7280', whiteSpace: 'nowrap', fontFamily: 'monospace', fontSize: '0.7rem' }}>
-                          {new Date(log.ingestedAt).toLocaleTimeString()}
-                        </td>
-                        <td style={{ padding: '0.3rem 0.4rem', textAlign: 'center' }}>
-                          <span style={{
-                            display: 'inline-block',
-                            padding: '0.1rem 0.3rem',
-                            borderRadius: '0.2rem',
-                            fontSize: '0.65rem',
-                            fontWeight: 700,
-                            color: severityColor(log.severityNumber, TRACE_PANEL_COLORS),
-                            background: severityColor(log.severityNumber, TRACE_PANEL_COLORS) + '22',
-                            fontFamily: 'monospace',
-                          }}>
-                            {severityLabel(log.severityNumber, log.severityText)}
-                          </span>
-                        </td>
-                        <td style={{ padding: '0.3rem 0.4rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: '#e5e7eb' }}>
-                          {log.body || <span style={{ color: '#6b7280' }}>(empty)</span>}
-                        </td>
-                      </tr>
-                      {expanded && (
-                        <tr style={{ borderBottom: '1px solid #1f2937' }}>
-                          <td colSpan={3} style={{ padding: '0.4rem 0.6rem 0.6rem', background: 'rgba(255,255,255,0.01)' }}>
-                            <pre style={{
-                              margin: 0,
-                              padding: '0.4rem',
-                              borderRadius: '0.3rem',
-                              background: '#111827',
-                              fontSize: '0.7rem',
-                              overflow: 'auto',
-                              maxHeight: '200px',
-                              whiteSpace: 'pre-wrap',
-                              wordBreak: 'break-word',
-                              color: '#9ca3af',
-                            }}>
-                              {JSON.stringify(log.attributes, null, 2)}
-                            </pre>
-                          </td>
-                        </tr>
-                      )}
-                    </Fragment>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
+      <TraceLogsPanel traceId={traceId} />
     </div>
   )
 }
