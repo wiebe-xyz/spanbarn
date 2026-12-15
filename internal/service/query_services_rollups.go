@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"sort"
 	"time"
 
 	"github.com/wiebe-xyz/spanbarn/internal/filter"
@@ -83,24 +82,14 @@ func (s *QueryService) servicesFromRollups(ctx context.Context, projectID int64,
 	if err != nil {
 		return nil, true, err
 	}
-	out := make([]ServiceSummary, 0, len(byService))
-	for svc, f := range byService {
-		out = append(out, ServiceSummary{
-			Service: svc, SpanCount: f.effective,
-			LatencyStats: LatencyStats{
-				ErrorCount: f.errorCount, ErrorRate: f.errorRate(),
-				P50Us: f.hist.Percentile(50), P95Us: f.hist.Percentile(95), P99Us: f.hist.Percentile(99),
-			},
-			Source: SourceRollups,
-		})
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].SpanCount != out[j].SpanCount {
-			return out[i].SpanCount > out[j].SpanCount
+	return summarize(byService, func(svc string, spans int64, stats LatencyStats) ServiceSummary {
+		return ServiceSummary{Service: svc, SpanCount: spans, LatencyStats: stats, Source: SourceRollups}
+	}, func(a, b ServiceSummary) bool {
+		if a.SpanCount != b.SpanCount {
+			return a.SpanCount > b.SpanCount
 		}
-		return out[i].Service < out[j].Service
-	})
-	return out, true, nil
+		return a.Service < b.Service
+	}), true, nil
 }
 
 // timeseriesFromRollups returns an operation's timeseries from span_rollups,
@@ -125,16 +114,9 @@ func (s *QueryService) timeseriesFromRollups(ctx context.Context, projectID int6
 	if err != nil {
 		return nil, true, err
 	}
-	out := make([]TimeseriesBucket, 0, len(byBucket))
-	for b, f := range byBucket {
-		out = append(out, TimeseriesBucket{
-			Bucket: time.Unix(b, 0).UTC(), Count: f.effective, ErrorCount: f.errorCount,
-			P50Us: f.hist.Percentile(50), P95Us: f.hist.Percentile(95), P99Us: f.hist.Percentile(99),
-			Source: SourceRollups,
-		})
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Bucket.Before(out[j].Bucket) })
-	return out, true, nil
+	return summarize(byBucket, func(b int64, spans int64, stats LatencyStats) TimeseriesBucket {
+		return timeseriesBucket(time.Unix(b, 0).UTC(), spans, stats, SourceRollups)
+	}, bucketBefore), true, nil
 }
 
 // timeseriesInterval is the chart bucket width for a timeseries request that
