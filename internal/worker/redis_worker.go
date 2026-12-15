@@ -13,6 +13,7 @@ import (
 	"github.com/wiebe-xyz/spanbarn/internal/repository"
 	"github.com/wiebe-xyz/spanbarn/internal/repository/engine"
 	"github.com/wiebe-xyz/spanbarn/internal/sampling"
+	"github.com/wiebe-xyz/spanbarn/internal/spanexit"
 	"github.com/wiebe-xyz/spanbarn/internal/spanledger"
 )
 
@@ -55,6 +56,7 @@ type RedisWorker struct {
 	// Redis drain fast (cheap unindexed appends) so the queue never backs up.
 	stageOnly bool
 	ledger    *spanledger.Tally
+	exits     *spanexit.Counter
 	events    queueEvents
 	now       func() time.Time
 }
@@ -220,6 +222,7 @@ func (w *RedisWorker) requeueAfterDiskFull(ctx context.Context, records []model.
 		w.metrics.ErrorCount += int64(count)
 		w.metrics.mu.Unlock()
 		counts.AddSpans(spanledger.Failed, records, 1)
+		w.exits.AddSpans(spanexit.RequeueLost, records)
 	}
 
 	select {
@@ -289,6 +292,7 @@ func (w *RedisWorker) processBatch(ctx context.Context, records []model.SpanReco
 		w.metrics.ErrorCount += int64(len(interesting))
 		w.metrics.mu.Unlock()
 		settleLedger(counts, spans, interesting)
+		w.noteLost(spanexit.WriteFailed, interesting)
 		return
 	}
 
@@ -322,6 +326,7 @@ func (w *RedisWorker) stageSpans(ctx context.Context, spans []repository.Span, c
 		w.metrics.ErrorCount += int64(len(spans))
 		w.metrics.mu.Unlock()
 		settleLedger(counts, spans, spans)
+		w.noteLost(spanexit.WriteFailed, spans)
 		return
 	}
 	w.countProcessed(len(spans))

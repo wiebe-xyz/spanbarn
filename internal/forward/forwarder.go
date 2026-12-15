@@ -17,6 +17,7 @@ import (
 
 	"github.com/wiebe-xyz/spanbarn/internal/model"
 	"github.com/wiebe-xyz/spanbarn/internal/queue"
+	"github.com/wiebe-xyz/spanbarn/internal/spanexit"
 	"github.com/wiebe-xyz/spanbarn/internal/spanledger"
 	"github.com/wiebe-xyz/spanbarn/internal/spool"
 )
@@ -121,6 +122,7 @@ type RedisForwarder struct {
 	queue  spanPublisher
 	logger *slog.Logger
 	ledger *spanledger.Tally
+	exits  *spanexit.Counter
 
 	// Drops not logged yet. Run and then Drain use these from one goroutine.
 	droppedBatches int64
@@ -135,6 +137,10 @@ type RedisForwarder struct {
 
 // SetLedger makes the forwarder count the spans it drops. Call it before Run.
 func (f *RedisForwarder) SetLedger(t *spanledger.Tally) { f.ledger = t }
+
+// SetExits makes the forwarder count what it drops and what the shutdown drain
+// leaves behind (#671). Call it before Run.
+func (f *RedisForwarder) SetExits(c *spanexit.Counter) { f.exits = c }
 
 // NewRedisForwarder creates a RedisForwarder that drains sp into q.
 func NewRedisForwarder(sp *spool.Spool, q *queue.RedisQueue, logger *slog.Logger) *RedisForwarder {
@@ -195,6 +201,7 @@ func (f *RedisForwarder) Drain(ctx context.Context) (int, error) {
 	for {
 		next, n, err := f.forwardBatch(ctx, cursor)
 		if err != nil {
+			f.exits.AddBytes(spanexit.ShutdownUnforwarded, f.spool.Unread(cursor))
 			return total, err
 		}
 		if n == 0 {
@@ -254,6 +261,7 @@ func (f *RedisForwarder) forwardBatch(ctx context.Context, cursor int64) (int64,
 // and bucket, because nothing downstream ever sees them.
 func (f *RedisForwarder) dropBatch(records []model.SpanRecord, cause error) {
 	f.ledger.AddSpans(spanledger.Failed, records, 1)
+	f.exits.AddSpans(spanexit.PublishDropped, records)
 	f.droppedBatches++
 	f.droppedSpans += int64(len(records))
 	f.lastDropCause = cause

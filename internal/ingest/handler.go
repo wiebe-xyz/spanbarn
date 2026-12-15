@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go.opentelemetry.io/otel"
@@ -13,6 +14,7 @@ import (
 	"github.com/wiebe-xyz/spanbarn/internal/livetail"
 	"github.com/wiebe-xyz/spanbarn/internal/model"
 	"github.com/wiebe-xyz/spanbarn/internal/observability"
+	"github.com/wiebe-xyz/spanbarn/internal/spanexit"
 	"github.com/wiebe-xyz/spanbarn/internal/spool"
 )
 
@@ -30,6 +32,7 @@ type Handler struct {
 	flushInterval time.Duration
 	logger        *slog.Logger
 	broadcaster   *livetail.Broadcaster
+	exits         atomic.Pointer[spanexit.Counter]
 
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
@@ -52,6 +55,10 @@ func NewHandler(queue *Queue, sp *spool.Spool, flushInterval time.Duration, logg
 	}
 }
 
+// SetExits makes the handler count the spans it drops: a full queue, and a
+// queue flush the spool refused (#671).
+func (h *Handler) SetExits(c *spanexit.Counter) { h.exits.Store(c) }
+
 // Broadcaster returns the live tail broadcaster for SSE streaming.
 func (h *Handler) Broadcaster() *livetail.Broadcaster {
 	return h.broadcaster
@@ -64,10 +71,16 @@ func (h *Handler) Start(ctx context.Context) {
 	observability.SafeGo("ingest-flush", nil, func() { h.flushLoop(ctx) })
 }
 
-// Enqueue delegates to the underlying queue and publishes to live tail.
+// Enqueue delegates to the underlying queue and publishes to live tail. A full
+// queue drops the record, and the drop is counted here because the callers take
+// the span and move on.
 func (h *Handler) Enqueue(record model.SpanRecord) bool {
 	h.broadcaster.Publish(record)
-	return h.queue.Enqueue(record)
+	ok := h.queue.Enqueue(record)
+	if !ok {
+		h.exits.Load().AddIDs(spanexit.IngestQueueFull, []string{record.TraceID})
+	}
+	return ok
 }
 
 // Stop cancels the background goroutine and flushes remaining items.
@@ -108,6 +121,7 @@ func (h *Handler) flush() {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, err.Error())
 		h.logger.Error("failed to flush queue to spool", "count", len(records), "error", err)
+		h.exits.Load().AddSpans(spanexit.SpoolWriteFailed, records)
 	}
 	span.End()
 }

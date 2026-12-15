@@ -41,6 +41,9 @@ type Spool struct {
 	undecodable     int64
 	unloggedLines   int64
 	lastLinesLog    time.Time
+
+	// onDrop is told how many bytes a rotation dropped.
+	onDrop func(bytes int64)
 }
 
 // NewSpool creates or opens a spool in the given directory.
@@ -70,6 +73,31 @@ func NewSpool(dir string, maxBytes int64) (*Spool, error) {
 		file:     f,
 		size:     info.Size(),
 	}, nil
+}
+
+// SetOnDrop sets the function called, with the spool locked, when a rotation
+// drops the newest records because the reader is a whole file behind. It must
+// not call back into the spool.
+func (s *Spool) SetOnDrop(fn func(bytes int64)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onDrop = fn
+}
+
+// Unread returns the bytes the reader has not consumed from cursor on: what is
+// left of the rotated file after cursor, plus the current file, or the current
+// file after cursor when nothing was rotated.
+func (s *Spool) Unread(cursor int64) int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cur := int64(0)
+	if info, err := os.Stat(filepath.Join(s.dir, spoolFileName)); err == nil {
+		cur = info.Size()
+	}
+	if info, err := os.Stat(filepath.Join(s.dir, oldFileName)); err == nil {
+		return max(info.Size()-cursor, 0) + cur
+	}
+	return max(cur-cursor, 0)
 }
 
 // Size returns the current spool file size in bytes.
@@ -273,6 +301,9 @@ func (s *Spool) rotate() error {
 	flags := os.O_CREATE | os.O_WRONLY | os.O_APPEND
 	if _, err := os.Stat(old); err == nil {
 		slog.Default().Error("spool: reader is a whole file behind, dropping the newest records", "bytes", s.size)
+		if s.onDrop != nil {
+			s.onDrop(s.size)
+		}
 		flags |= os.O_TRUNC
 	} else if err := os.Rename(cur, old); err != nil {
 		return err
