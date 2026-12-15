@@ -12,9 +12,25 @@ import (
 	"github.com/wiebe-xyz/spanbarn/internal/service"
 )
 
-// metricsQueryHandlers holds session-authenticated metrics query handlers.
+// metricsQueryHandlers holds the metrics query handlers; a session or a read
+// key reaches them.
 type metricsQueryHandlers struct {
 	svc *service.MetricsService
+}
+
+// register mounts the metrics query endpoints; wrap adds the rate limit and
+// the auth (session or read key).
+func (h *metricsQueryHandlers) register(mux *http.ServeMux, wrap func(http.Handler) http.Handler) {
+	routes := map[string]http.HandlerFunc{
+		"/api/v1/metrics/names":    h.handleMetricNames,
+		"/api/v1/metrics/catalog":  h.handleMetricCatalog,
+		"/api/v1/metrics/insights": h.handleMetricInsights,
+		"/api/v1/metrics/series":   h.handleMetricSeries,
+		"/api/v1/metrics/totals":   h.handleMetricTotals,
+	}
+	for path, fn := range routes {
+		mux.Handle(path, wrap(fn))
+	}
 }
 
 type metricNamesResponse struct {

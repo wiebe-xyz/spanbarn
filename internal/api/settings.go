@@ -21,6 +21,14 @@ type settingsHandlers struct {
 	cache    *cache.Cache
 }
 
+// register mounts the settings and database statistics endpoints; wrap adds
+// the rate limit and the auth.
+func (h *settingsHandlers) register(mux *http.ServeMux, wrap func(http.Handler) http.Handler) {
+	for _, path := range []string{"/api/v1/settings", "/api/v1/stats/db-size", "/api/v1/stats/counts", "/api/v1/stats/runtime"} {
+		mux.Handle(path, wrap(h))
+	}
+}
+
 // revalidating tracks SWR background refreshes so we don't kick off multiple
 // concurrent recomputes for the same key.
 var statsRevalidating sync.Map

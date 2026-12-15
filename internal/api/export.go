@@ -12,6 +12,11 @@ type exportHandlers struct {
 	svc *service.ExportService
 }
 
+// register mounts the export endpoint; wrap adds the rate limit and the auth.
+func (h *exportHandlers) register(mux *http.ServeMux, wrap func(http.Handler) http.Handler) {
+	mux.Handle("/api/v1/export", wrap(h))
+}
+
 func (h *exportHandlers) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed", "")
