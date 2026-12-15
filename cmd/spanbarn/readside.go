@@ -32,7 +32,7 @@ type readSide struct {
 // database that cannot be opened yet fails the queries, not this call, and they
 // recover by themselves. A nil writeQueue records no key use.
 func openReadSide(cfg config.Config, writeQueue *queue.RedisQueue, logger *slog.Logger) (readSide, error) {
-	if cfg.DBPath == "" {
+	if cfg.Storage.DBPath == "" {
 		return readSide{}, nil
 	}
 	db, err := openReadDB(cfg)
@@ -40,8 +40,8 @@ func openReadSide(cfg config.Config, writeQueue *queue.RedisQueue, logger *slog.
 		return readSide{}, fmt.Errorf("open read-only database: %w", err)
 	}
 	repo := repository.NewReadOnlyRepository(db.DB)
-	if cfg.QueryTimeoutSeconds > 0 {
-		repo.SetQueryTimeout(time.Duration(cfg.QueryTimeoutSeconds) * time.Second)
+	if cfg.Tuning.QueryTimeoutSeconds > 0 {
+		repo.SetQueryTimeout(time.Duration(cfg.Tuning.QueryTimeoutSeconds) * time.Second)
 	}
 	query := service.NewQueryService(repo, logger, tracebuffer.NewCachedRatioLookup(repo, time.Minute))
 	applySpanRollupReads(query, cfg)

@@ -26,13 +26,13 @@ func TestPostLogoutRedirectURIExplicitWins(t *testing.T) {
 func TestIsDevEnvironment(t *testing.T) {
 	dev := []string{"", "development", "DEV", "Local", "  dev  "}
 	for _, e := range dev {
-		if !(Config{Environment: e}).IsDevEnvironment() {
+		if !(Config{Server: ServerConfig{Environment: e}}).IsDevEnvironment() {
 			t.Errorf("IsDevEnvironment(%q) = false, want true", e)
 		}
 	}
 	nonDev := []string{"production", "staging", "testing"}
 	for _, e := range nonDev {
-		if (Config{Environment: e}).IsDevEnvironment() {
+		if (Config{Server: ServerConfig{Environment: e}}).IsDevEnvironment() {
 			t.Errorf("IsDevEnvironment(%q) = true, want false", e)
 		}
 	}
@@ -115,14 +115,14 @@ func TestTraceBufferLimitsEnvOverride(t *testing.T) {
 }
 
 func TestMaxBodyBytesDefault(t *testing.T) {
-	if got := Load().MaxBodyBytes; got != 4<<20 {
+	if got := Load().Storage.MaxBodyBytes; got != 4<<20 {
 		t.Fatalf("default MaxBodyBytes = %d, want %d (4 MiB)", got, 4<<20)
 	}
 }
 
 func TestMaxBodyBytesEnvOverride(t *testing.T) {
 	t.Setenv("SPANBARN_MAX_BODY_BYTES", "8388608")
-	if got := Load().MaxBodyBytes; got != 8<<20 {
+	if got := Load().Storage.MaxBodyBytes; got != 8<<20 {
 		t.Fatalf("MaxBodyBytes = %d, want %d", got, 8<<20)
 	}
 }

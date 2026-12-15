@@ -15,11 +15,11 @@ import (
 
 func archiveFixture(t *testing.T, setup func(repo *repository.Repository, empty, withKey, withLogs repository.Project)) config.Config {
 	t.Helper()
-	cfg := config.Config{DBPath: filepath.Join(t.TempDir(), "spanbarn.db"), Shards: true}
+	cfg := config.Config{Storage: config.StorageConfig{DBPath: filepath.Join(t.TempDir(), "spanbarn.db"), Shards: true}}
 	cfg.Retention.LogHours = 48
 	cfg.Retention.MetricsDays = 7
 	cfg.Retention.PromptDays = 14
-	store, err := engine.OpenStorage(context.Background(), cfg.DBPath, engine.StorageOptions{Shards: shardRetention(cfg)})
+	store, err := engine.OpenStorage(context.Background(), cfg.Storage.DBPath, engine.StorageOptions{Shards: shardRetention(cfg)})
 	if err != nil {
 		t.Fatal(err)
 	}

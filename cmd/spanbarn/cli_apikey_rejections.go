@@ -19,7 +19,7 @@ func runAPIKeyRejections(cfg config.Config, args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	repo, db, err := openDB(cfg.DBPath)
+	repo, db, err := openDB(cfg.Storage.DBPath)
 	if err != nil {
 		return err
 	}

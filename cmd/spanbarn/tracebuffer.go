@@ -20,7 +20,7 @@ func newTraceBuffer(cfg config.Config, lookup tracebuffer.SampleRatioLookup, log
 			"setting", "SPANBARN_TRACE_BUFFER_MAX_SPANS")
 	}
 	rules := tracebuffer.RescueRules{
-		SlowThresholdUs:  int64(cfg.SlowThresholdMS) * 1000,
+		SlowThresholdUs:  int64(cfg.Tuning.SlowThresholdMS) * 1000,
 		MinTracesPerHour: cfg.TraceBuffer.MinPerHour,
 	}
 	tb := tracebuffer.NewTraceBufferWithRules(ttl, cfg.TraceBuffer.MaxSpans, rules, lookup, logger)

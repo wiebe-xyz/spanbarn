@@ -118,7 +118,7 @@ func runProjectArchive(cfg config.Config, args []string) error {
 // holds rows in the shards, with a "holds no rows any more" message that is
 // false. openDB, which the other subcommands use, leaves the shards out.
 func openMergeDB(cfg config.Config) (*repository.Repository, *engine.Storage, error) {
-	store, err := engine.OpenStorage(context.Background(), cfg.DBPath, engine.StorageOptions{
+	store, err := engine.OpenStorage(context.Background(), cfg.Storage.DBPath, engine.StorageOptions{
 		CacheMB: engine.DefaultWriterCacheMB, MmapMB: engine.DefaultWriterMmapMB,
 		Shards: shardRetention(cfg),
 	})

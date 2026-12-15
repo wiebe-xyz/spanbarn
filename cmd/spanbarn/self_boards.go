@@ -85,7 +85,7 @@ func selfProjectID(cfg config.Config, repo *repository.Repository) (int64, bool,
 	}
 	key := cfg.Self.APIKey
 	if key == "" {
-		key = cfg.APIKey
+		key = cfg.Auth.APIKey
 	}
 	if key == "" {
 		return 0, false, nil

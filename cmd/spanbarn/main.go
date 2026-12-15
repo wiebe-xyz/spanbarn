@@ -56,14 +56,14 @@ func run() error {
 	// Trust proxy forwarding headers for client-IP determination only when
 	// configured (default: on outside dev), so rate limiting keys on the real
 	// client behind Caddy/Nginx instead of the shared proxy IP.
-	api.SetTrustProxy(cfg.TrustProxy)
+	api.SetTrustProxy(cfg.Server.TrustProxy)
 
 	// Honour X-Forwarded-Proto (Secure cookie flag + HSTS) only from trusted
 	// proxy peers; with no allowlist configured outside dev, assume HTTPS —
 	// every named deployment terminates TLS upstream.
-	api.SetSecurePolicy(cfg.TrustedProxies, !cfg.IsDevEnvironment())
+	api.SetSecurePolicy(cfg.Server.TrustedProxies, !cfg.IsDevEnvironment())
 
-	start, err := selectMode(cfg.Mode)
+	start, err := selectMode(cfg.Server.Mode)
 	if err != nil {
 		return err
 	}

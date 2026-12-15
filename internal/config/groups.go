@@ -213,3 +213,99 @@ type RateLimitConfig struct {
 	IngestPerMinute int // SPANBARN_INGEST_RATE_PER_MINUTE (default 1000)
 	APIPerMinute    int // SPANBARN_API_RATE_PER_MINUTE (default 300)
 }
+
+// ServerConfig groups what names the process: listeners, mode, environment and
+// the proxy trust that follows from the environment.
+type ServerConfig struct {
+	Addr      string // SPANBARN_ADDR
+	PublicURL string // SPANBARN_PUBLIC_URL
+	// GRPCAddr is the gRPC listener for OTLP; empty = disabled.
+	GRPCAddr string // SPANBARN_GRPC_ADDR
+	// Mode is "standalone" (default), "reader", "writer", or "ingest" (legacy).
+	Mode string // SPANBARN_MODE
+	// WriterURL is the URL of the writer pod, used when Mode=ingest (legacy).
+	WriterURL      string   // SPANBARN_WRITER_URL
+	Environment    string   // SPANBARN_ENVIRONMENT
+	AllowedOrigins []string // SPANBARN_ALLOWED_ORIGINS
+	// TrustedProxies lists CIDRs (or bare IPs) whose X-Forwarded-Proto header
+	// is honoured when deciding whether the original request used HTTPS
+	// (Secure cookie flag + HSTS). When unset outside dev, requests are
+	// assumed HTTPS-terminated upstream (Secure defaults to on).
+	// SPANBARN_TRUSTED_PROXIES, comma-separated.
+	TrustedProxies []string
+	// TrustProxy trusts X-Forwarded-For/X-Real-IP for the client IP (rate
+	// limiting); defaults to true outside dev.
+	TrustProxy bool // SPANBARN_TRUST_PROXY
+}
+
+// StorageConfig groups where data lives and how it is shed or compacted.
+type StorageConfig struct {
+	DBPath        string // SPANBARN_DB_PATH
+	SpoolDir      string // SPANBARN_SPOOL_DIR
+	MaxBodyBytes  int64  // SPANBARN_MAX_BODY_BYTES
+	MaxSpoolBytes int64  // SPANBARN_MAX_SPOOL_BYTES
+	// IngestRejectDiskPct is the percentage of the database volume in use at
+	// which telemetry ingest starts returning 503. Set above the retention
+	// disk watermarks so retention gets a chance to reclaim first; 0 or 100
+	// disables shedding.
+	IngestRejectDiskPct int // SPANBARN_INGEST_REJECT_DISK_PCT
+	// SpanLedgerRecheckMinutes is how long the span ledger watch waits after it
+	// first sees a bucket with loss before it reads the bucket again. Only loss
+	// still there at the second read is logged at error level; 0 logs at the
+	// first read.
+	SpanLedgerRecheckMinutes int // SPANBARN_SPAN_LEDGER_RECHECK_MINUTES (default 15)
+	// Shards writes logs, metrics and prompt records to time-shard files under
+	// $SPANBARN_DB_PATH.d instead of main (specs/002-temporal-sharding). Off
+	// until reads and expiry cover the shards: with it on and neither in place,
+	// new rows are invisible to the dashboard and never expire.
+	Shards bool // SPANBARN_SHARDS (default false)
+	// CompactMainOnStart rewrites main once in auto_vacuum=INCREMENTAL mode
+	// when the writer opens it, so space freed by retention goes back to the
+	// volume (deploy/docs/compact-main.md). Skipped when main holds more live
+	// data than CompactMainMaxLiveMB.
+	CompactMainOnStart   bool // SPANBARN_COMPACT_MAIN_ON_START (default false)
+	CompactMainMaxLiveMB int  // SPANBARN_COMPACT_MAIN_MAX_LIVE_MB (default 1024)
+}
+
+// AuthConfig groups the credentials and session settings.
+type AuthConfig struct {
+	APIKey       string // SPANBARN_API_KEY
+	APIKeySHA256 string // SPANBARN_API_KEY_SHA256
+	// SeedKeys is a JSON array of projects + API key hashes to register on
+	// boot. Hashes, not keys: see internal/seed.
+	SeedKeys            string // SPANBARN_SEED_KEYS
+	AdminUsername       string // SPANBARN_ADMIN_USERNAME
+	AdminPassword       string // SPANBARN_ADMIN_PASSWORD
+	AdminPasswordBcrypt string // SPANBARN_ADMIN_PASSWORD_BCRYPT
+	SessionTTLSeconds   int    // SPANBARN_SESSION_TTL_SECONDS
+	MetricsToken        string // SPANBARN_METRICS_TOKEN
+	// E2EEnabled explicitly opens the /api/v1/e2e/session endpoint (Playwright
+	// login bypass). Default false; production additionally hard-blocks it
+	// regardless of this flag.
+	E2EEnabled bool // SPANBARN_E2E_ENABLED
+}
+
+// TuningConfig groups timeouts, caches and aggregation cadence.
+type TuningConfig struct {
+	SlowThresholdMS     int    // SPANBARN_SLOW_THRESHOLD_MS
+	AggregationInterval string // SPANBARN_AGGREGATION_INTERVAL
+	// MetricRepeatHeartbeatSeconds is how often a cumulative metric stream
+	// that has not changed still writes a raw point. Repeats in between are
+	// not stored (aggregation.MetricRepeatFilter). 0 stores every point.
+	MetricRepeatHeartbeatSeconds int // SPANBARN_METRIC_REPEAT_HEARTBEAT_SECONDS (default 300)
+	QueryTimeoutSeconds          int // SPANBARN_QUERY_TIMEOUT_SECONDS
+	ReadBudgetSeconds            int // SPANBARN_READ_BUDGET_SECONDS: bound on every API GET; 0 = off
+	RedisURL                     string
+	CacheTTLSeconds              int // SPANBARN_CACHE_TTL_SECONDS
+}
+
+// IsDevEnvironment reports whether the environment is a local/dev one where
+// relaxed security defaults (e.g. an empty session secret) are tolerated.
+func (s ServerConfig) IsDevEnvironment() bool {
+	switch strings.ToLower(strings.TrimSpace(s.Environment)) {
+	case "", "development", "dev", "local":
+		return true
+	default:
+		return false
+	}
+}

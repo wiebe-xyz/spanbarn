@@ -13,8 +13,8 @@ import (
 )
 
 func TestAPIKeyRejectionsListsRevokedAndUnknownKeys(t *testing.T) {
-	cfg := config.Config{DBPath: filepath.Join(t.TempDir(), "spanbarn.db")}
-	store, err := engine.OpenStorage(context.Background(), cfg.DBPath, engine.StorageOptions{})
+	cfg := config.Config{Storage: config.StorageConfig{DBPath: filepath.Join(t.TempDir(), "spanbarn.db")}}
+	store, err := engine.OpenStorage(context.Background(), cfg.Storage.DBPath, engine.StorageOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

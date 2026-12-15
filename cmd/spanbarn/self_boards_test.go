@@ -67,7 +67,7 @@ func TestEnsureSelfBoardsSkipsWithoutProjectKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	var cfg config.Config
-	cfg.APIKey = "static-admin-key"
+	cfg.Auth.APIKey = "static-admin-key"
 
 	ensureSelfBoards(cfg, repo, slog.Default())
 

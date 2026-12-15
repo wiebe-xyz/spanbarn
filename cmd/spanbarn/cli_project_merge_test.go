@@ -17,8 +17,8 @@ import (
 
 func newMergeCLIFixture(t *testing.T) (config.Config, int64, int64) {
 	t.Helper()
-	cfg := config.Config{DBPath: filepath.Join(t.TempDir(), "spanbarn.db")}
-	repo, db, err := openDB(cfg.DBPath)
+	cfg := config.Config{Storage: config.StorageConfig{DBPath: filepath.Join(t.TempDir(), "spanbarn.db")}}
+	repo, db, err := openDB(cfg.Storage.DBPath)
 	if err != nil {
 		t.Fatalf("openDB: %v", err)
 	}
@@ -41,7 +41,7 @@ func newMergeCLIFixture(t *testing.T) (config.Config, int64, int64) {
 
 func keysOf(t *testing.T, cfg config.Config, projectID int64) (n int, envs string) {
 	t.Helper()
-	repo, db, err := openDB(cfg.DBPath)
+	repo, db, err := openDB(cfg.Storage.DBPath)
 	if err != nil {
 		t.Fatalf("openDB: %v", err)
 	}
@@ -131,14 +131,14 @@ func TestParseCPUStat(t *testing.T) {
 // first production run of a source with shard rows archived it with every log
 // still in the shard, because the command opened the database without them.
 func TestProjectMergeMovesRowsInShards(t *testing.T) {
-	cfg := config.Config{DBPath: filepath.Join(t.TempDir(), "spanbarn.db"), Shards: true}
+	cfg := config.Config{Storage: config.StorageConfig{DBPath: filepath.Join(t.TempDir(), "spanbarn.db"), Shards: true}}
 	cfg.Retention.LogHours = 48
 	cfg.Retention.MetricsDays = 7
 	cfg.Retention.PromptDays = 14
 	hostIdle = func() (float64, error) { return 90, nil }
 	t.Cleanup(func() { hostIdle = readHostIdle })
 
-	store, err := engine.OpenStorage(context.Background(), cfg.DBPath, engine.StorageOptions{Shards: shardRetention(cfg)})
+	store, err := engine.OpenStorage(context.Background(), cfg.Storage.DBPath, engine.StorageOptions{Shards: shardRetention(cfg)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +163,7 @@ func TestProjectMergeMovesRowsInShards(t *testing.T) {
 		t.Fatalf("merge: %v", err)
 	}
 
-	store, err = engine.OpenStorage(context.Background(), cfg.DBPath, engine.StorageOptions{Shards: shardRetention(cfg)})
+	store, err = engine.OpenStorage(context.Background(), cfg.Storage.DBPath, engine.StorageOptions{Shards: shardRetention(cfg)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +173,7 @@ func TestProjectMergeMovesRowsInShards(t *testing.T) {
 		if row.Family != engine.FamilyLogs {
 			continue
 		}
-		db, err := sql.Open("sqlite", filepath.Join(engine.ShardsDir(cfg.DBPath), row.File)+"?mode=ro")
+		db, err := sql.Open("sqlite", filepath.Join(engine.ShardsDir(cfg.Storage.DBPath), row.File)+"?mode=ro")
 		if err != nil {
 			t.Fatal(err)
 		}

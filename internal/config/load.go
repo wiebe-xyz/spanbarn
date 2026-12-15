@@ -170,57 +170,66 @@ func loadRateLimit() RateLimitConfig {
 
 // loadServer reads what names the process: listeners, mode, environment and
 // the proxy trust that follows from the environment.
-func loadServer(c *Config) {
-	c.Addr = getenv("SPANBARN_ADDR", ":8080")
-	c.PublicURL = os.Getenv("SPANBARN_PUBLIC_URL")
-	c.GRPCAddr = getenv("SPANBARN_GRPC_ADDR", ":4317")
-	c.Mode = getenv("SPANBARN_MODE", "standalone")
-	c.WriterURL = os.Getenv("SPANBARN_WRITER_URL")
-	c.Environment = getenv("SPANBARN_ENVIRONMENT", "development")
-	c.AllowedOrigins = getenvList("SPANBARN_ALLOWED_ORIGINS")
-	c.TrustedProxies = getenvList("SPANBARN_TRUSTED_PROXIES")
+func loadServer() ServerConfig {
+	s := ServerConfig{
+		Addr:           getenv("SPANBARN_ADDR", ":8080"),
+		PublicURL:      os.Getenv("SPANBARN_PUBLIC_URL"),
+		GRPCAddr:       getenv("SPANBARN_GRPC_ADDR", ":4317"),
+		Mode:           getenv("SPANBARN_MODE", "standalone"),
+		WriterURL:      os.Getenv("SPANBARN_WRITER_URL"),
+		Environment:    getenv("SPANBARN_ENVIRONMENT", "development"),
+		AllowedOrigins: getenvList("SPANBARN_ALLOWED_ORIGINS"),
+		TrustedProxies: getenvList("SPANBARN_TRUSTED_PROXIES"),
+	}
 	// Trust proxy headers for client-IP determination by default in every named
 	// deployment (which always sits behind Caddy/Nginx), but not in dev where the
 	// app is reached directly and headers would be client-spoofable. Explicit
 	// SPANBARN_TRUST_PROXY overrides either way.
-	c.TrustProxy = getenvBool("SPANBARN_TRUST_PROXY", !c.IsDevEnvironment())
+	s.TrustProxy = getenvBool("SPANBARN_TRUST_PROXY", !s.IsDevEnvironment())
+	return s
 }
 
 // loadStorage reads where data lives and how it is shed or compacted.
-func loadStorage(c *Config) {
-	c.DBPath = getenv("SPANBARN_DB_PATH", ".data/spanbarn.db")
-	c.SpoolDir = getenv("SPANBARN_SPOOL_DIR", ".data/spool")
-	c.MaxBodyBytes = getenvInt64("SPANBARN_MAX_BODY_BYTES", DefaultMaxBodyBytes)
-	c.MaxSpoolBytes = getenvInt64("SPANBARN_MAX_SPOOL_BYTES", 0)
-	c.IngestRejectDiskPct = getenvIntAllowZero("SPANBARN_INGEST_REJECT_DISK_PCT", 95)
-	c.SpanLedgerRecheckMinutes = getenvIntAllowZero("SPANBARN_SPAN_LEDGER_RECHECK_MINUTES", 15)
-	c.Shards = getenvBool("SPANBARN_SHARDS", false)
-	c.CompactMainOnStart = getenvBool("SPANBARN_COMPACT_MAIN_ON_START", false)
-	c.CompactMainMaxLiveMB = getenvInt("SPANBARN_COMPACT_MAIN_MAX_LIVE_MB", 1024)
+func loadStorage() StorageConfig {
+	return StorageConfig{
+		DBPath:                   getenv("SPANBARN_DB_PATH", ".data/spanbarn.db"),
+		SpoolDir:                 getenv("SPANBARN_SPOOL_DIR", ".data/spool"),
+		MaxBodyBytes:             getenvInt64("SPANBARN_MAX_BODY_BYTES", DefaultMaxBodyBytes),
+		MaxSpoolBytes:            getenvInt64("SPANBARN_MAX_SPOOL_BYTES", 0),
+		IngestRejectDiskPct:      getenvIntAllowZero("SPANBARN_INGEST_REJECT_DISK_PCT", 95),
+		SpanLedgerRecheckMinutes: getenvIntAllowZero("SPANBARN_SPAN_LEDGER_RECHECK_MINUTES", 15),
+		Shards:                   getenvBool("SPANBARN_SHARDS", false),
+		CompactMainOnStart:       getenvBool("SPANBARN_COMPACT_MAIN_ON_START", false),
+		CompactMainMaxLiveMB:     getenvInt("SPANBARN_COMPACT_MAIN_MAX_LIVE_MB", 1024),
+	}
 }
 
 // loadAuth reads the credentials and session settings.
-func loadAuth(c *Config) {
-	c.APIKey = os.Getenv("SPANBARN_API_KEY")
-	c.APIKeySHA256 = os.Getenv("SPANBARN_API_KEY_SHA256")
-	// SPANBARN_SEED_KEYS: JSON array of projects + API key hashes to
-	// register on boot. Hashes, not keys — see internal/seed.
-	c.SeedKeys = os.Getenv("SPANBARN_SEED_KEYS")
-	c.AdminUsername = os.Getenv("SPANBARN_ADMIN_USERNAME")
-	c.AdminPassword = os.Getenv("SPANBARN_ADMIN_PASSWORD")
-	c.AdminPasswordBcrypt = os.Getenv("SPANBARN_ADMIN_PASSWORD_BCRYPT")
-	c.SessionTTLSeconds = getenvInt("SPANBARN_SESSION_TTL_SECONDS", 43200)
-	c.MetricsToken = os.Getenv("SPANBARN_METRICS_TOKEN")
-	c.E2EEnabled = getenvBool("SPANBARN_E2E_ENABLED", false)
+func loadAuth() AuthConfig {
+	return AuthConfig{
+		APIKey:       os.Getenv("SPANBARN_API_KEY"),
+		APIKeySHA256: os.Getenv("SPANBARN_API_KEY_SHA256"),
+		// SPANBARN_SEED_KEYS: JSON array of projects + API key hashes to
+		// register on boot. Hashes, not keys: see internal/seed.
+		SeedKeys:            os.Getenv("SPANBARN_SEED_KEYS"),
+		AdminUsername:       os.Getenv("SPANBARN_ADMIN_USERNAME"),
+		AdminPassword:       os.Getenv("SPANBARN_ADMIN_PASSWORD"),
+		AdminPasswordBcrypt: os.Getenv("SPANBARN_ADMIN_PASSWORD_BCRYPT"),
+		SessionTTLSeconds:   getenvInt("SPANBARN_SESSION_TTL_SECONDS", 43200),
+		MetricsToken:        os.Getenv("SPANBARN_METRICS_TOKEN"),
+		E2EEnabled:          getenvBool("SPANBARN_E2E_ENABLED", false),
+	}
 }
 
 // loadTuning reads timeouts, caches and aggregation cadence.
-func loadTuning(c *Config) {
-	c.SlowThresholdMS = getenvInt("SPANBARN_SLOW_THRESHOLD_MS", 500)
-	c.AggregationInterval = getenv("SPANBARN_AGGREGATION_INTERVAL", "1m")
-	c.MetricRepeatHeartbeatSeconds = getenvIntAllowZero("SPANBARN_METRIC_REPEAT_HEARTBEAT_SECONDS", 300)
-	c.QueryTimeoutSeconds = getenvInt("SPANBARN_QUERY_TIMEOUT_SECONDS", 30)
-	c.ReadBudgetSeconds = getenvIntAllowZero("SPANBARN_READ_BUDGET_SECONDS", 10)
-	c.RedisURL = os.Getenv("SPANBARN_REDIS_URL")
-	c.CacheTTLSeconds = getenvInt("SPANBARN_CACHE_TTL_SECONDS", 30)
+func loadTuning() TuningConfig {
+	return TuningConfig{
+		SlowThresholdMS:              getenvInt("SPANBARN_SLOW_THRESHOLD_MS", 500),
+		AggregationInterval:          getenv("SPANBARN_AGGREGATION_INTERVAL", "1m"),
+		MetricRepeatHeartbeatSeconds: getenvIntAllowZero("SPANBARN_METRIC_REPEAT_HEARTBEAT_SECONDS", 300),
+		QueryTimeoutSeconds:          getenvInt("SPANBARN_QUERY_TIMEOUT_SECONDS", 30),
+		ReadBudgetSeconds:            getenvIntAllowZero("SPANBARN_READ_BUDGET_SECONDS", 10),
+		RedisURL:                     os.Getenv("SPANBARN_REDIS_URL"),
+		CacheTTLSeconds:              getenvInt("SPANBARN_CACHE_TTL_SECONDS", 30),
+	}
 }

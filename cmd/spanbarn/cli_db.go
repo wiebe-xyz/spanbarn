@@ -44,7 +44,7 @@ func runDBSnapshotSettings(cfg config.Config, args []string) error {
 	}
 	srcPath := *src
 	if srcPath == "" {
-		srcPath = cfg.DBPath
+		srcPath = cfg.Storage.DBPath
 	}
 
 	counts, err := engine.SnapshotSettings(context.Background(), srcPath, *out)

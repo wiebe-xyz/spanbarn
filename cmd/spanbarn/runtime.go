@@ -24,24 +24,24 @@ import (
 // than have this helper change that behaviour.
 func serverConfigFrom(cfg config.Config) api.ServerConfig {
 	return api.ServerConfig{
-		APIKey:             cfg.APIKey,
-		MaxBodyBytes:       cfg.MaxBodyBytes,
-		AllowedOrigins:     cfg.AllowedOrigins,
+		APIKey:             cfg.Auth.APIKey,
+		MaxBodyBytes:       cfg.Storage.MaxBodyBytes,
+		AllowedOrigins:     cfg.Server.AllowedOrigins,
 		Version:            Version,
 		Commit:             Commit,
 		BuildTime:          BuildTime,
-		Environment:        cfg.Environment,
+		Environment:        cfg.Server.Environment,
 		LoginRate:          cfg.RateLimit.LoginPerMinute,
 		IngestRate:         cfg.RateLimit.IngestPerMinute,
 		APIRate:            cfg.RateLimit.APIPerMinute,
-		PublicURL:          cfg.PublicURL,
+		PublicURL:          cfg.Server.PublicURL,
 		FunnelBarnEndpoint: cfg.FunnelBarn.Endpoint,
 		FunnelBarnAPIKey:   cfg.FunnelBarn.APIKey,
 		FunnelBarnProject:  cfg.FunnelBarn.Project,
 		BrandTraceSiteKey:  cfg.BrandTrace.SiteKey,
 		BrandTraceSDKURL:   cfg.BrandTrace.SDKURL,
-		E2EEnabled:         cfg.E2EEnabled,
-		ReadBudget:         time.Duration(cfg.ReadBudgetSeconds) * time.Second,
+		E2EEnabled:         cfg.Auth.E2EEnabled,
+		ReadBudget:         time.Duration(cfg.Tuning.ReadBudgetSeconds) * time.Second,
 	}
 }
 
@@ -55,7 +55,7 @@ func newSessionService(repo *repository.Repository, cfg config.Config, logger *s
 	if repo == nil {
 		return nil
 	}
-	return session.NewService(repo, cfg.SessionTTLSeconds, cfg.OIDC.RefreshGraceSeconds, logger)
+	return session.NewService(repo, cfg.Auth.SessionTTLSeconds, cfg.OIDC.RefreshGraceSeconds, logger)
 }
 
 // warnObsoleteRetentionEnv reports SPANBARN_RETENTION_FULL_HOURS still being set.
@@ -114,20 +114,20 @@ func backoffAfterConsumeError(ctx context.Context, logger *slog.Logger, what str
 // keep working. Returns nil when there is no database to measure, which leaves
 // admission disabled rather than guessing.
 func newAdmission(repo *repository.Repository, cfg config.Config, logger *slog.Logger) *api.Admission {
-	if repo == nil || cfg.DBPath == "" {
+	if repo == nil || cfg.Storage.DBPath == "" {
 		return nil
 	}
 	probe := func(ctx context.Context) (float64, bool) {
-		space, err := repo.DBSpace(ctx, cfg.DBPath)
+		space, err := repo.DBSpace(ctx, cfg.Storage.DBPath)
 		if err != nil || !space.Measured() {
 			return 0, false
 		}
 		return space.UsedFraction(), true
 	}
-	a := api.NewAdmission(probe, float64(cfg.IngestRejectDiskPct)/100)
+	a := api.NewAdmission(probe, float64(cfg.Storage.IngestRejectDiskPct)/100)
 	if a.Enabled() {
 		logger.Info("telemetry admission control enabled",
-			"reject_at_disk_pct", cfg.IngestRejectDiskPct, "db_path", cfg.DBPath)
+			"reject_at_disk_pct", cfg.Storage.IngestRejectDiskPct, "db_path", cfg.Storage.DBPath)
 	}
 	return a
 }
@@ -163,8 +163,8 @@ func retentionConfigFrom(cfg config.Config) retention.Config {
 		MetricCompactionOff:       !cfg.Retention.CompactEnabled,
 		SpanCompactionOff:         !cfg.SpanRollup.Enabled,
 		SpanRollupDailyDays:       cfg.Retention.SpanRollupDailyDays,
-		SlowThresholdUS:           int64(cfg.SlowThresholdMS) * 1000,
-		DBPath:                    cfg.DBPath,
+		SlowThresholdUS:           int64(cfg.Tuning.SlowThresholdMS) * 1000,
+		DBPath:                    cfg.Storage.DBPath,
 		Watermarks: retention.Watermarks{
 			Elevated: float64(cfg.Retention.DiskElevatedPct) / 100,
 			Critical: float64(cfg.Retention.DiskCriticalPct) / 100,
@@ -200,7 +200,7 @@ func wireRetention(ctx context.Context, wg *sync.WaitGroup, cfg config.Config, l
 // is ever written, and nothing below the coarsest is ever dropped.
 func newRollupCompactor(repo metricrollup.Repository, cfg config.Config, logger *slog.Logger) *metricrollup.Compactor {
 	return metricrollup.New(repo, metricrollup.Config{
-		DBPath:         cfg.DBPath,
+		DBPath:         cfg.Storage.DBPath,
 		BucketsPerPass: cfg.Retention.CompactBucketsPerPass,
 		Disabled:       !cfg.Retention.CompactEnabled,
 	}, logger)

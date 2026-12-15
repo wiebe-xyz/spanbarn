@@ -95,7 +95,7 @@ func startWriterSpanLedger(ctx context.Context, wg *sync.WaitGroup, rw *worker.R
 	watch.SetQueueWindow(func(bucket time.Time) service.QueueWindow {
 		return service.QueueWindow(writeQueue.Window(bucket))
 	})
-	watch.SetRecheck(time.Duration(cfg.SpanLedgerRecheckMinutes) * time.Minute)
+	watch.SetRecheck(time.Duration(cfg.Storage.SpanLedgerRecheckMinutes) * time.Minute)
 	safeGo("span-ledger-watch", wg, func() { watch.Run(ctx) })
 	return &writerSpanLedger{finish: finish}
 }

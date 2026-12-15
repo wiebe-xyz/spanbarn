@@ -9,8 +9,8 @@ import (
 
 func newProjectSetFixture(t *testing.T) (config.Config, int64) {
 	t.Helper()
-	cfg := config.Config{DBPath: filepath.Join(t.TempDir(), "spanbarn.db")}
-	repo, db, err := openDB(cfg.DBPath)
+	cfg := config.Config{Storage: config.StorageConfig{DBPath: filepath.Join(t.TempDir(), "spanbarn.db")}}
+	repo, db, err := openDB(cfg.Storage.DBPath)
 	if err != nil {
 		t.Fatalf("openDB: %v", err)
 	}
@@ -24,7 +24,7 @@ func newProjectSetFixture(t *testing.T) (config.Config, int64) {
 
 func settingOf(t *testing.T, cfg config.Config, key string) string {
 	t.Helper()
-	repo, db, err := openDB(cfg.DBPath)
+	repo, db, err := openDB(cfg.Storage.DBPath)
 	if err != nil {
 		t.Fatalf("openDB: %v", err)
 	}

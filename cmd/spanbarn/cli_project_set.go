@@ -34,7 +34,7 @@ func runProjectSet(cfg config.Config, args []string) error {
 		return err
 	}
 
-	repo, db, err := openDB(cfg.DBPath)
+	repo, db, err := openDB(cfg.Storage.DBPath)
 	if err != nil {
 		return err
 	}
