@@ -203,7 +203,7 @@ type SpanRollupConfig struct {
 // the stall alert thresholds.
 type QueueConfig struct {
 	URL                  string // SPANBARN_REDIS_QUEUE_URL
-	StallMS              int    // SPANBARN_QUEUE_STALL_MS — a queue round trip slower than this within an hour files one ERROR (default 5000)
+	StallMS              int    // SPANBARN_QUEUE_STALL_MS — a queue round trip slower than this within an hour files one ERROR (default 30000)
 	StallTimeoutsPerHour int    // SPANBARN_QUEUE_STALL_TIMEOUTS_PER_HOUR — more queue timeouts than this within an hour files one ERROR (default 10)
 }
 

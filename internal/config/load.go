@@ -155,7 +155,7 @@ func loadSpanRollup() SpanRollupConfig {
 func loadQueue() QueueConfig {
 	return QueueConfig{
 		URL:                  os.Getenv("SPANBARN_REDIS_QUEUE_URL"),
-		StallMS:              getenvInt("SPANBARN_QUEUE_STALL_MS", 5000),
+		StallMS:              getenvInt("SPANBARN_QUEUE_STALL_MS", 30000),
 		StallTimeoutsPerHour: getenvInt("SPANBARN_QUEUE_STALL_TIMEOUTS_PER_HOUR", 10),
 	}
 }
