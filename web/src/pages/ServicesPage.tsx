@@ -1,6 +1,6 @@
 import { useState, useMemo, type ReactElement } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Search, TrendingUp, TrendingDown, Minus } from 'lucide-react'
+import { TrendingUp, TrendingDown, Minus } from 'lucide-react'
 import { api } from '../api/client'
 import type { ServiceSummary } from '../api/types'
 import { TimeRangeSelector } from '../components/TimeRangeSelector'
@@ -8,6 +8,8 @@ import { getTimeRange, RANGES } from '../utils/timeRange'
 import { AutoRefresh } from '../components/AutoRefresh'
 import { formatDuration, formatErrorRate, errorRateColor, formatCount } from '../utils/format'
 import { useTimeRange } from '../contexts/useTimeRange'
+import { SearchInput } from '../components/SearchInput'
+import { SortableTable, type Column } from '../components/SortableTable'
 import { SourceLabel } from '../components/SourceLabel'
 import { sourceOf } from '../utils/dataSource'
 import { useRangeQuery } from '../utils/useRangeQuery'
@@ -128,7 +130,36 @@ export function ServicesPage(): ReactElement {
     return <TrendingDown size={12} style={{ color: '#22c55e' }} />
   }
 
-  const colCount = 10
+  const columns: Column<EnrichedService, SortKey>[] = [
+    { id: 'service', header: 'Service', sortKey: 'service', skeletonWidth: 140,
+      render: (svc) => <span style={{ fontWeight: 600, color: 'var(--accent)' }}>{svc.service}</span> },
+    { id: 'throughput', header: 'Throughput', sortKey: 'throughput', align: 'right', skeletonWidth: 60, className: 'mono',
+      render: (svc) => formatThroughput(svc.throughput) },
+    { id: 'spanCount', header: <>Requests <SourceLabel source={sourceOf(services)} /></>, sortKey: 'spanCount', align: 'right', skeletonWidth: 60, className: 'mono',
+      render: (svc) => formatCount(svc.spanCount) },
+    { id: 'errorRate', header: 'Error Rate', sortKey: 'errorRate', align: 'right', skeletonWidth: 60, className: 'mono',
+      cellStyle: (svc) => ({ color: errorRateColor(svc.errorRate) }),
+      render: (svc) => formatErrorRate(svc.errorRate) },
+    { id: 'apdex', header: 'Apdex', sortKey: 'apdex', align: 'right', skeletonWidth: 60,
+      render: (svc) => (
+        <span
+          className="mono"
+          style={{ color: apdexColor(svc.apdex) }}
+          title={apdexLabel(svc.apdex) + ` (T=${APDEX_T_US / 1000}ms)`}
+        >
+          {svc.apdex !== null ? svc.apdex.toFixed(2) : '-'}
+        </span>
+      ) },
+    { id: 'p50Us', header: 'P50', sortKey: 'p50Us', align: 'right', skeletonWidth: 60, className: 'mono',
+      render: (svc) => formatDuration(svc.p50Us) },
+    { id: 'trend', header: 'Trend', align: 'center', skeletonWidth: 60,
+      cellTitle: (svc) => svc.p50Trend !== null ? `${svc.p50Trend > 0 ? '+' : ''}${svc.p50Trend.toFixed(0)}% vs prev period` : 'No previous data',
+      render: (svc) => <TrendIcon pct={svc.p50Trend} /> },
+    { id: 'p95Us', header: 'P95', sortKey: 'p95Us', align: 'right', skeletonWidth: 60, className: 'mono',
+      render: (svc) => formatDuration(svc.p95Us) },
+    { id: 'p99Us', header: 'P99', sortKey: 'p99Us', align: 'right', skeletonWidth: 60, className: 'mono',
+      render: (svc) => formatDuration(svc.p99Us) },
+  ]
 
   return (
     <div>
@@ -145,25 +176,7 @@ export function ServicesPage(): ReactElement {
       >
         <h2 style={{ fontSize: '1.25rem', fontWeight: 700 }}>Services</h2>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
-          <div style={{ position: 'relative' }}>
-            <Search size={14} style={{ position: 'absolute', left: 8, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
-            <input
-              type="text"
-              placeholder="Filter services..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              style={{
-                background: 'var(--surface)',
-                border: '1px solid var(--border)',
-                borderRadius: 6,
-                padding: '6px 10px 6px 28px',
-                color: 'var(--text)',
-                fontSize: 13,
-                outline: 'none',
-                width: 180,
-              }}
-            />
-          </div>
+          <SearchInput value={search} onChange={setSearch} placeholder="Filter services..." />
           <button
             onClick={() => setServerOnly((v) => !v)}
             title={serverOnly ? 'Showing server-kind entry points only. Click to show all span kinds.' : 'Showing all span kinds. Click to show entry points only.'}
@@ -186,89 +199,17 @@ export function ServicesPage(): ReactElement {
         </div>
       </div>
 
-      {/* Table */}
-      <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
-        <div style={{ overflowX: 'auto' }}>
-        <table>
-          <thead>
-            <tr>
-              <th style={{ cursor: 'pointer' }} onClick={() => handleSort('service')}>Service{sortIcon('service')}</th>
-              <th style={{ textAlign: 'right', cursor: 'pointer' }} onClick={() => handleSort('throughput')}>Throughput{sortIcon('throughput')}</th>
-              <th style={{ textAlign: 'right', cursor: 'pointer' }} onClick={() => handleSort('spanCount')}>
-                Requests{sortIcon('spanCount')} <SourceLabel source={sourceOf(services)} />
-              </th>
-              <th style={{ textAlign: 'right', cursor: 'pointer' }} onClick={() => handleSort('errorRate')}>Error Rate{sortIcon('errorRate')}</th>
-              <th style={{ textAlign: 'right', cursor: 'pointer' }} onClick={() => handleSort('apdex')}>Apdex{sortIcon('apdex')}</th>
-              <th style={{ textAlign: 'right', cursor: 'pointer' }} onClick={() => handleSort('p50Us')}>P50{sortIcon('p50Us')}</th>
-              <th style={{ textAlign: 'center' }}>Trend</th>
-              <th style={{ textAlign: 'right', cursor: 'pointer' }} onClick={() => handleSort('p95Us')}>P95{sortIcon('p95Us')}</th>
-              <th style={{ textAlign: 'right', cursor: 'pointer' }} onClick={() => handleSort('p99Us')}>P99{sortIcon('p99Us')}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {loading
-              ? Array.from({ length: 5 }).map((_, i) => (
-                  <tr key={i}>
-                    {Array.from({ length: colCount - 1 }).map((__, j) => (
-                      <td key={j}>
-                        <div className="skeleton" style={{ height: 18, width: j === 0 ? 140 : 60 }} />
-                      </td>
-                    ))}
-                  </tr>
-                ))
-              : filteredServices.length === 0
-                ? (
-                    <tr>
-                      <td colSpan={colCount - 1} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '2rem' }}>
-                        {search ? 'No services match your filter' : 'No services found for this time range'}
-                      </td>
-                    </tr>
-                  )
-                : filteredServices.map((svc) => (
-                    <tr
-                      key={svc.service}
-                      style={{ cursor: 'pointer' }}
-                      onClick={() => navigate(`/services/${encodeURIComponent(svc.service)}?kind=${kindToParam(serverOnly ? 'server' : '')}`)}
-                    >
-                      <td>
-                        <span style={{ fontWeight: 600, color: 'var(--accent)' }}>{svc.service}</span>
-                      </td>
-                      <td style={{ textAlign: 'right' }} className="mono">
-                        {formatThroughput(svc.throughput)}
-                      </td>
-                      <td style={{ textAlign: 'right' }} className="mono">
-                        {formatCount(svc.spanCount)}
-                      </td>
-                      <td style={{ textAlign: 'right', color: errorRateColor(svc.errorRate) }} className="mono">
-                        {formatErrorRate(svc.errorRate)}
-                      </td>
-                      <td style={{ textAlign: 'right' }}>
-                        <span
-                          className="mono"
-                          style={{ color: apdexColor(svc.apdex) }}
-                          title={apdexLabel(svc.apdex) + ` (T=${APDEX_T_US / 1000}ms)`}
-                        >
-                          {svc.apdex !== null ? svc.apdex.toFixed(2) : '-'}
-                        </span>
-                      </td>
-                      <td style={{ textAlign: 'right' }} className="mono">
-                        {formatDuration(svc.p50Us)}
-                      </td>
-                      <td style={{ textAlign: 'center' }} title={svc.p50Trend !== null ? `${svc.p50Trend > 0 ? '+' : ''}${svc.p50Trend.toFixed(0)}% vs prev period` : 'No previous data'}>
-                        <TrendIcon pct={svc.p50Trend} />
-                      </td>
-                      <td style={{ textAlign: 'right' }} className="mono">
-                        {formatDuration(svc.p95Us)}
-                      </td>
-                      <td style={{ textAlign: 'right' }} className="mono">
-                        {formatDuration(svc.p99Us)}
-                      </td>
-                    </tr>
-                  ))}
-          </tbody>
-        </table>
-        </div>
-      </div>
+      <SortableTable
+        columns={columns}
+        rows={filteredServices}
+        loading={loading}
+        sort={{ handleSort, sortIcon }}
+        emptyMessage={search ? 'No services match your filter' : 'No services found for this time range'}
+        rowKey={(svc) => svc.service}
+        onRowClick={(svc) =>
+          navigate(`/services/${encodeURIComponent(svc.service)}?kind=${kindToParam(serverOnly ? 'server' : '')}`)
+        }
+      />
     </div>
   )
 }

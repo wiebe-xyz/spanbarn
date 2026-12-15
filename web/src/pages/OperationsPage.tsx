@@ -1,6 +1,6 @@
 import { useState, useMemo, type ReactElement } from 'react'
 import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom'
-import { ChevronRight, Search } from 'lucide-react'
+import { ChevronRight } from 'lucide-react'
 import {
   AreaChart,
   Area,
@@ -20,6 +20,8 @@ import { useTimeRange } from '../contexts/useTimeRange'
 import { ServiceVersions } from '../components/ServiceVersions'
 import { useRangeQuery } from '../utils/useRangeQuery'
 import { useSortableRows } from '../utils/useSortableRows'
+import { SearchInput } from '../components/SearchInput'
+import { SortableTable, type Column } from '../components/SortableTable'
 import { SpanKindFilter } from '../components/SpanKindFilter'
 import { kindToParam, parseKindParam } from '../utils/spanKind'
 
@@ -77,6 +79,40 @@ export function OperationsPage(): ReactElement {
     p99: b.p99Us / 1000,
   }))
 
+  const columns: Column<EnrichedOperation, keyof EnrichedOperation & string>[] = [
+    { id: 'operation', header: 'Operation', sortKey: 'operation', skeletonWidth: 100, cellStyle: () => ({ maxWidth: 300 }),
+      render: (op) => (
+        <span
+          style={{
+            display: 'block',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+          }}
+          title={op.operation}
+        >
+          {op.operation}
+        </span>
+      ) },
+    { id: 'resource', header: 'Resource', sortKey: 'resource', skeletonWidth: 100, className: 'text-muted',
+      render: (op) => op.resource || '-' },
+    { id: 'kind', header: 'Kind', sortKey: 'kind', skeletonWidth: 100, className: 'text-muted',
+      render: (op) => op.kind || '-' },
+    { id: 'spanCount', header: 'Requests', sortKey: 'spanCount', align: 'right', skeletonWidth: 60, className: 'mono',
+      render: (op) => formatCount(op.spanCount) },
+    { id: 'errorCount', header: 'Errors', sortKey: 'errorCount', align: 'right', skeletonWidth: 60, className: 'mono',
+      render: (op) => formatCount(op.errorCount) },
+    { id: 'errorRate', header: 'Error Rate', sortKey: 'errorRate', align: 'right', skeletonWidth: 60, className: 'mono',
+      cellStyle: (op) => ({ color: errorRateColor(op.errorRate) }),
+      render: (op) => formatErrorRate(op.errorRate) },
+    { id: 'p50Us', header: 'P50', sortKey: 'p50Us', align: 'right', skeletonWidth: 60, className: 'mono',
+      render: (op) => formatDuration(op.p50Us) },
+    { id: 'p95Us', header: 'P95', sortKey: 'p95Us', align: 'right', skeletonWidth: 60, className: 'mono',
+      render: (op) => formatDuration(op.p95Us) },
+    { id: 'p99Us', header: 'P99', sortKey: 'p99Us', align: 'right', skeletonWidth: 60, className: 'mono',
+      render: (op) => formatDuration(op.p99Us) },
+  ]
+
   return (
     <div>
       {/* Breadcrumb */}
@@ -99,25 +135,7 @@ export function OperationsPage(): ReactElement {
       >
         <h2 style={{ fontSize: '1.25rem', fontWeight: 700 }}>{service} Operations</h2>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
-          <div style={{ position: 'relative' }}>
-            <Search size={14} style={{ position: 'absolute', left: 8, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
-            <input
-              type="text"
-              placeholder="Filter operations..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              style={{
-                background: 'var(--surface)',
-                border: '1px solid var(--border)',
-                borderRadius: 6,
-                padding: '6px 10px 6px 28px',
-                color: 'var(--text)',
-                fontSize: 13,
-                outline: 'none',
-                width: 180,
-              }}
-            />
-          </div>
+          <SearchInput value={search} onChange={setSearch} placeholder="Filter operations..." />
           <SpanKindFilter
             value={kindFilter}
             onChange={(kind) => {
@@ -157,91 +175,18 @@ export function OperationsPage(): ReactElement {
         </div>
       )}
 
-      {/* Operations table */}
-      <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
-        <div style={{ overflowX: 'auto' }}>
-        <table style={{ minWidth: 700 }}>
-          <thead>
-            <tr>
-              <th style={{ cursor: 'pointer' }} onClick={() => handleSort('operation')}>Operation{sortIcon('operation')}</th>
-              <th style={{ cursor: 'pointer' }} onClick={() => handleSort('resource')}>Resource{sortIcon('resource')}</th>
-              <th style={{ cursor: 'pointer' }} onClick={() => handleSort('kind')}>Kind{sortIcon('kind')}</th>
-              <th style={{ textAlign: 'right', cursor: 'pointer' }} onClick={() => handleSort('spanCount')}>Requests{sortIcon('spanCount')}</th>
-              <th style={{ textAlign: 'right', cursor: 'pointer' }} onClick={() => handleSort('errorCount')}>Errors{sortIcon('errorCount')}</th>
-              <th style={{ textAlign: 'right', cursor: 'pointer' }} onClick={() => handleSort('errorRate')}>Error Rate{sortIcon('errorRate')}</th>
-              <th style={{ textAlign: 'right', cursor: 'pointer' }} onClick={() => handleSort('p50Us')}>P50{sortIcon('p50Us')}</th>
-              <th style={{ textAlign: 'right', cursor: 'pointer' }} onClick={() => handleSort('p95Us')}>P95{sortIcon('p95Us')}</th>
-              <th style={{ textAlign: 'right', cursor: 'pointer' }} onClick={() => handleSort('p99Us')}>P99{sortIcon('p99Us')}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {loading
-              ? Array.from({ length: 5 }).map((_, i) => (
-                  <tr key={i}>
-                    {Array.from({ length: 9 }).map((__, j) => (
-                      <td key={j}>
-                        <div className="skeleton" style={{ height: 18, width: j < 3 ? 100 : 60 }} />
-                      </td>
-                    ))}
-                  </tr>
-                ))
-              : filteredOps.length === 0
-                ? (
-                    <tr>
-                      <td colSpan={9} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '2rem' }}>
-                        {search || kindFilter ? 'No operations match your filters' : 'No operations found'}
-                      </td>
-                    </tr>
-                  )
-                : filteredOps.map((op) => (
-                    <tr
-                      key={`${op.operation}-${op.resource}-${op.kind}`}
-                      style={{ cursor: 'pointer' }}
-                      onClick={() =>
-                        navigate(
-                          `/services/${encodeURIComponent(service!)}/operations/${encodeURIComponent(op.operation)}`,
-                        )
-                      }
-                    >
-                      <td style={{ maxWidth: 300 }}>
-                        <span
-                          style={{
-                            display: 'block',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            whiteSpace: 'nowrap',
-                          }}
-                          title={op.operation}
-                        >
-                          {op.operation}
-                        </span>
-                      </td>
-                      <td className="text-muted">{op.resource || '-'}</td>
-                      <td className="text-muted">{op.kind || '-'}</td>
-                      <td style={{ textAlign: 'right' }} className="mono">
-                        {formatCount(op.spanCount)}
-                      </td>
-                      <td style={{ textAlign: 'right' }} className="mono">
-                        {formatCount(op.errorCount)}
-                      </td>
-                      <td style={{ textAlign: 'right', color: errorRateColor(op.errorRate) }} className="mono">
-                        {formatErrorRate(op.errorRate)}
-                      </td>
-                      <td style={{ textAlign: 'right' }} className="mono">
-                        {formatDuration(op.p50Us)}
-                      </td>
-                      <td style={{ textAlign: 'right' }} className="mono">
-                        {formatDuration(op.p95Us)}
-                      </td>
-                      <td style={{ textAlign: 'right' }} className="mono">
-                        {formatDuration(op.p99Us)}
-                      </td>
-                    </tr>
-                  ))}
-          </tbody>
-        </table>
-        </div>
-      </div>
+      <SortableTable
+        columns={columns}
+        rows={filteredOps}
+        loading={loading}
+        sort={{ handleSort, sortIcon }}
+        emptyMessage={search || kindFilter ? 'No operations match your filters' : 'No operations found'}
+        rowKey={(op) => `${op.operation}-${op.resource}-${op.kind}`}
+        onRowClick={(op) =>
+          navigate(`/services/${encodeURIComponent(service!)}/operations/${encodeURIComponent(op.operation)}`)
+        }
+        minWidth={700}
+      />
 
       {service && <ServiceVersions service={service} range={range} />}
     </div>
