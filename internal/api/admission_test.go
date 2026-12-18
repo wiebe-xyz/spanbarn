@@ -5,8 +5,10 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -174,4 +176,44 @@ func TestAdmissionUnaryInterceptor(t *testing.T) {
 			t.Errorf("got (%v, %v), want (served, nil)", got, err)
 		}
 	})
+}
+
+// TestAdmissionStalledProbeHoldsUpNoRequest pins #671: the probe reads the
+// volume under the database, so it is the call that stalls when the disk does.
+// One request starts it and waits a moment; every other request, and that one
+// after the wait, takes the last reading instead of queuing behind it.
+func TestAdmissionStalledProbeHoldsUpNoRequest(t *testing.T) {
+	release := make(chan struct{})
+	var calls atomic.Int64
+	a := NewAdmission(func(context.Context) (float64, bool) {
+		if calls.Add(1) > 1 {
+			<-release
+		}
+		return 0.1, true
+	}, 0.95)
+	a.probeWait = 20 * time.Millisecond
+	a.ttl = 0
+	a.Accepting(context.Background()) // first reading
+
+	var wg sync.WaitGroup
+	done := make(chan struct{})
+	for range 20 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if ok, _ := a.Accepting(context.Background()); !ok {
+				t.Error("refused while the probe stalled")
+			}
+		}()
+	}
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("requests waited on the stalled probe")
+	}
+	if got := calls.Load(); got != 2 {
+		t.Errorf("probe started %d times, want 2 (the first reading and one stalled)", got)
+	}
+	close(release)
 }

@@ -12,6 +12,9 @@ import (
 	"google.golang.org/grpc/status"
 )
 
+// probeTimeout bounds one probe of the volume.
+const probeTimeout = 30 * time.Second
+
 // DiskProbe reports how full the volume holding the database is, on a 0..1
 // scale. ok is false when the figure could not be measured, in which case the
 // caller must treat the system as healthy rather than guess.
@@ -38,8 +41,10 @@ type Admission struct {
 	probe     DiskProbe
 	threshold float64
 	ttl       time.Duration
+	probeWait time.Duration
 
 	mu       sync.Mutex
+	probing  bool
 	checked  time.Time
 	lastUsed float64
 	lastOK   bool
@@ -52,7 +57,7 @@ type Admission struct {
 // shedding entirely, which is the correct behaviour for a deployment that has
 // not opted in.
 func NewAdmission(probe DiskProbe, threshold float64) *Admission {
-	return &Admission{probe: probe, threshold: threshold, ttl: 10 * time.Second}
+	return &Admission{probe: probe, threshold: threshold, ttl: 10 * time.Second, probeWait: 250 * time.Millisecond}
 }
 
 // Enabled reports whether this controller can ever refuse anything.
@@ -72,17 +77,41 @@ func (a *Admission) Shed() int64 {
 // ttl. A probe that fails leaves the previous reading in place rather than
 // flipping to "unknown", so a transient statfs error cannot re-open the gate
 // during an actual disk-full event.
+//
+// The probe reads the volume the database sits on, which is the volume that
+// stalls. It runs outside the lock and one request at a time: the request that
+// starts it waits at most probeWait, and every other request, and that one
+// after the wait, takes the last reading. Holding the lock through the probe
+// stopped every ingest request behind one stalled stat (#671).
 func (a *Admission) used(ctx context.Context) (float64, bool) {
 	a.mu.Lock()
-	defer a.mu.Unlock()
-
-	if time.Since(a.checked) < a.ttl {
+	if time.Since(a.checked) < a.ttl || a.probing {
+		defer a.mu.Unlock()
 		return a.lastUsed, a.lastOK
 	}
-	if u, ok := a.probe(ctx); ok {
-		a.lastUsed, a.lastOK = u, true
+	a.probing = true
+	a.mu.Unlock()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), probeTimeout)
+		defer cancel()
+		u, ok := a.probe(pctx)
+		a.mu.Lock()
+		if ok {
+			a.lastUsed, a.lastOK = u, true
+		}
+		a.checked = time.Now()
+		a.probing = false
+		a.mu.Unlock()
+	}()
+	select {
+	case <-done:
+	case <-time.After(a.probeWait):
 	}
-	a.checked = time.Now()
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	return a.lastUsed, a.lastOK
 }
 

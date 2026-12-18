@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"log/slog"
 
@@ -11,12 +12,22 @@ import (
 	"github.com/wiebe-xyz/spanbarn/internal/repository"
 )
 
+// retryLostConnection asks again once when the pool handed out a connection that
+// was already gone, which a stalled disk under the database produces (#671).
+func retryLostConnection(get func() (repository.APIKey, error)) (repository.APIKey, error) {
+	k, err := get()
+	if errors.Is(err, driver.ErrBadConn) || errors.Is(err, sql.ErrConnDone) {
+		return get()
+	}
+	return k, err
+}
+
 type keyLookupAdapter struct {
 	repo *repository.Repository
 }
 
 func (a *keyLookupAdapter) GetAPIKeyByHash(keyHash string) (auth.APIKeyRecord, error) {
-	k, err := a.repo.GetAPIKeyByHash(keyHash)
+	k, err := retryLostConnection(func() (repository.APIKey, error) { return a.repo.GetAPIKeyByHash(keyHash) })
 	if errors.Is(err, sql.ErrNoRows) {
 		return auth.APIKeyRecord{}, auth.ErrKeyNotFound
 	}
@@ -66,15 +77,19 @@ func (a *queuedKeyLookupAdapter) TouchAPIKey(id int64) error { return a.toucher.
 // Without a write queue there is nowhere to send the touch, so it is dropped
 // and last_used_at stays NULL — the same behaviour these pods had before, and
 // still preferable to failing auth over a diagnostic column.
+//
+// The lookup is cached (auth.CachedKeyLookup): a stall of the disk under the
+// database then costs no request (#671).
 func newReadOnlyKeyLookup(roRepo *repository.Repository, writeQueue *queue.RedisQueue, logger *slog.Logger) auth.KeyLookup {
 	base := keyLookupAdapter{repo: roRepo}
-	if writeQueue == nil {
-		return &readOnlyKeyLookupAdapter{base}
+	var lookup auth.KeyLookup = &readOnlyKeyLookupAdapter{base}
+	if writeQueue != nil {
+		lookup = &queuedKeyLookupAdapter{
+			keyLookupAdapter: base,
+			toucher:          queue.NewTouchPublisher(writeQueue, queue.DefaultTouchInterval, logger),
+		}
 	}
-	return &queuedKeyLookupAdapter{
-		keyLookupAdapter: base,
-		toucher:          queue.NewTouchPublisher(writeQueue, queue.DefaultTouchInterval, logger),
-	}
+	return auth.NewCachedKeyLookup(lookup, auth.KeyCacheFresh, auth.KeyCacheStale, logger)
 }
 
 // touchSource is the queue side of runTouchConsumer: *queue.RedisQueue.
