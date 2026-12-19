@@ -179,9 +179,9 @@ func (s *Server) registerIngestRoutes(env *routeEnv) {
 	// strand records in the sender's spool, which rotates and drops them.
 	shed := s.admission.Middleware()
 	if s.requires(depIngest) {
-		s.mux.Handle("/api/v1/spans", ingestRL(ingestAuth(shed(http.HandlerFunc(s.handleIngest)))))
+		s.mux.Handle("/api/v1/spans", ingestRL(ingestAuth(shed(s.congestionMiddleware(http.HandlerFunc(s.handleIngest))))))
 		// OTLP/HTTP trace endpoint — only registered when there is an ingest handler.
-		s.mux.Handle("/v1/traces", ingestRL(otlpAuth(shed(http.HandlerFunc(s.handleOTLP)))))
+		s.mux.Handle("/v1/traces", ingestRL(otlpAuth(shed(s.congestionMiddleware(http.HandlerFunc(s.handleOTLP))))))
 	}
 	if s.requires(depMetricsIngest) {
 		// OTLP/HTTP metrics endpoint.
