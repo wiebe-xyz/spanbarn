@@ -14,7 +14,10 @@ import (
 
 // Metrics holds Prometheus metrics for SpanBarn.
 type Metrics struct {
-	SpansIngested  prometheus.Counter
+	SpansIngested prometheus.Counter
+	// IngestRefused counts trace exports answered 503 because the ingest queue
+	// or spool could not take them.
+	IngestRefused  prometheus.Counter
 	OrphanedIngest *prometheus.CounterVec
 	// GRPCBareAuthorization counts accepted gRPC calls whose authorization
 	// metadata carried the key with no "Bearer " prefix.
@@ -33,6 +36,10 @@ func NewMetrics() *Metrics {
 		SpansIngested: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "spans_ingested_total",
 			Help: "Spans accepted from clients on the OTLP and JSON trace endpoints of this pod, before tail sampling.",
+		}),
+		IngestRefused: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "ingest_refused_total",
+			Help: "Trace exports answered 503 with Retry-After because the ingest queue was nearly full or the spool refused a write.",
 		}),
 		// Labelled by signal only (traces|metrics|logs). Deliberately not by
 		// service.name: that is client-supplied and unbounded, and this counter
@@ -60,6 +67,7 @@ func NewMetrics() *Metrics {
 	}
 
 	reg.MustRegister(m.SpansIngested)
+	reg.MustRegister(m.IngestRefused)
 	reg.MustRegister(m.OrphanedIngest)
 	reg.MustRegister(m.GRPCBareAuthorization)
 	reg.MustRegister(m.HTTPRequests)

@@ -48,6 +48,7 @@ func NewGRPCServer(s *Server, logger *slog.Logger) *GRPCServer {
 			grpcRecoveryInterceptor,
 			grpcAuthInterceptor(s),
 			s.admission.UnaryInterceptor(),
+			s.congestionInterceptor,
 		),
 	)
 	collectortracepb.RegisterTraceServiceServer(srv, &grpcTraceServer{s: s})

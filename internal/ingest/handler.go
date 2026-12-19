@@ -33,6 +33,9 @@ type Handler struct {
 	logger        *slog.Logger
 	broadcaster   *livetail.Broadcaster
 	exits         atomic.Pointer[spanexit.Counter]
+	// spoolFailedAt is the unix nanosecond time of the last refused spool
+	// write, 0 once a write has succeeded since.
+	spoolFailedAt atomic.Int64
 
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
@@ -118,10 +121,35 @@ func (h *Handler) flush() {
 	span.SetAttributes(attribute.Int("record_count", len(records)))
 	err := h.spool.Write(records)
 	if err != nil {
+		h.spoolFailedAt.Store(time.Now().UnixNano())
 		span.RecordError(err)
 		span.SetStatus(codes.Error, err.Error())
 		h.logger.Error("failed to flush queue to spool", "count", len(records), "error", err)
 		h.exits.Load().AddSpans(spanexit.SpoolWriteFailed, records)
+	} else {
+		h.spoolFailedAt.Store(0)
 	}
 	span.End()
+}
+
+const (
+	// congestedFillPercent is the queue fill at which the handler refuses new
+	// batches. The trace buffer still holds spans it will release into the queue
+	// later, so refusing at 80% leaves room for them.
+	congestedFillPercent = 80
+	// spoolFailureHold is how long a failed spool write keeps the handler
+	// refusing batches; the next successful write clears it earlier.
+	spoolFailureHold = 30 * time.Second
+)
+
+// Congested reports whether the handler cannot take more spans without
+// dropping some: the queue is at 80% of its capacity, or the spool refused its
+// last write less than 30 s ago. The API answers 503 with Retry-After while it
+// holds, so the exporter keeps the batch and retries (#769).
+func (h *Handler) Congested() bool {
+	if h.queue.Len()*100 >= h.queue.Capacity()*congestedFillPercent {
+		return true
+	}
+	failed := h.spoolFailedAt.Load()
+	return failed != 0 && time.Since(time.Unix(0, failed)) < spoolFailureHold
 }

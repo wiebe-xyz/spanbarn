@@ -72,3 +72,6 @@ func (q *Queue) Len() int {
 	defer q.mu.Unlock()
 	return q.count
 }
+
+// Capacity returns the number of records the queue holds before it drops.
+func (q *Queue) Capacity() int { return q.capacity }
