@@ -137,6 +137,7 @@ func runReaderMode(cfg config.Config, logger *slog.Logger) error {
 	startSelfMetrics(readerCtx, cfg, &wg, readerSelfRec, logger)
 
 	startGRPC(readerCtx, cfg, &wg, apiServer, logger)
+	startPprof(readerCtx, cfg.Server.PprofAddr, &wg, logger)
 
 	if roRepo != nil && queryCache != nil {
 		api.WarmCaches(readerCtx, roRepo, queryCache, logger)

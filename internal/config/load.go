@@ -175,6 +175,7 @@ func loadServer() ServerConfig {
 		Addr:           getenv("SPANBARN_ADDR", ":8080"),
 		PublicURL:      os.Getenv("SPANBARN_PUBLIC_URL"),
 		GRPCAddr:       getenv("SPANBARN_GRPC_ADDR", ":4317"),
+		PprofAddr:      os.Getenv("SPANBARN_PPROF_ADDR"),
 		Mode:           getenv("SPANBARN_MODE", "standalone"),
 		WriterURL:      os.Getenv("SPANBARN_WRITER_URL"),
 		Environment:    getenv("SPANBARN_ENVIRONMENT", "development"),
