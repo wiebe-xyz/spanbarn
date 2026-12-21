@@ -41,6 +41,10 @@ spec:
           env:
             - name: SPANBARN_MODE
               value: "reader"
+            # pprof for the next memory spike (#765): loopback only, reached by
+            # kubectl port-forward, no exec.
+            - name: SPANBARN_PPROF_ADDR
+              value: "127.0.0.1:6060"
             - name: SPANBARN_REDIS_QUEUE_URL
               valueFrom:
                 secretKeyRef:

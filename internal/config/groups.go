@@ -221,6 +221,9 @@ type ServerConfig struct {
 	PublicURL string // SPANBARN_PUBLIC_URL
 	// GRPCAddr is the gRPC listener for OTLP; empty = disabled.
 	GRPCAddr string // SPANBARN_GRPC_ADDR
+	// PprofAddr is the pprof listener; empty = disabled. It must be a loopback
+	// address: a port-forward reaches it, no other pod does.
+	PprofAddr string // SPANBARN_PPROF_ADDR
 	// Mode is "standalone" (default), "reader", "writer", or "ingest" (legacy).
 	Mode string // SPANBARN_MODE
 	// WriterURL is the URL of the writer pod, used when Mode=ingest (legacy).
