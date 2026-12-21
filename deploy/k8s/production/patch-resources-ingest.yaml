@@ -18,13 +18,19 @@ spec:
           # cache: it refaulted about 5000 pages a second and the node's I/O
           # pressure sat at 60 to 70%. The limit is 2Gi and GOMEMLIMIT 1200MiB,
           # which leaves about 800 MiB for the cache. The request stays low.
+          # On 2026-12-15 the container was OOMKilled twice in a day and on
+          # 2026-12-21 it had 6 restarts, with memory swinging between 1.7 GiB
+          # and 0.7 GiB inside two minutes (#765). The limit is 3Gi and
+          # GOMEMLIMIT 1800MiB (60%), which keeps the same share for the heap
+          # and about 1.2 GiB for the cache and non-heap. ssd2 has 62 GiB
+          # allocatable and ran at 13% memory use when this was set.
           env:
             - name: GOMEMLIMIT
-              value: "1200MiB"
+              value: "1800MiB"
           resources:
             requests:
               cpu: 50m
               memory: 128Mi
             limits:
               cpu: "2"
-              memory: 2Gi
+              memory: 3Gi
