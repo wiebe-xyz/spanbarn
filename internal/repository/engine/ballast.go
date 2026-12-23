@@ -108,7 +108,7 @@ func (b *Ballast) Ensure() error {
 			// Partial ballast is worse than none: it occupies space without
 			// guaranteeing the reserve. Drop it and report.
 			f.Close()
-			_ = os.Remove(b.path)
+			_ = os.Truncate(b.path, 0)
 			return fmt.Errorf("write ballast: %w", err)
 		}
 		written += n
@@ -119,7 +119,7 @@ func (b *Ballast) Ensure() error {
 	return nil
 }
 
-// Release deletes the ballast, returning the bytes handed back to the
+// Release empties the ballast, returning the bytes handed back to the
 // filesystem. Releasing an absent ballast returns 0 and no error, so the
 // emergency path can call it unconditionally.
 func (b *Ballast) Release() (int64, error) {
@@ -136,7 +136,12 @@ func (b *Ballast) Release() (int64, error) {
 		}
 		return 0, err
 	}
-	if err := os.Remove(b.path); err != nil {
+	// Truncate in place instead of unlinking. In production the data
+	// directory belongs to root while the pod user owns the file, so unlink
+	// fails with "permission denied" and the emergency release never worked.
+	// Truncating needs only write access to the file, frees the same blocks,
+	// and leaves the inode for Ensure to refill without creating a file.
+	if err := os.Truncate(b.path, 0); err != nil {
 		return 0, fmt.Errorf("release ballast: %w", err)
 	}
 	return info.Size(), nil
