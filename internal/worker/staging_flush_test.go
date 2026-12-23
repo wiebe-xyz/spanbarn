@@ -180,3 +180,27 @@ func TestStagingFlusherAlertsWhenTheOldestSpanIsStale(t *testing.T) {
 		t.Errorf("a 5 minute backlog logged an ERROR: %s", logged.String())
 	}
 }
+
+// A flush that moves rows reports them per second in the staging depth line.
+func TestStagingFlusherReportsItsFlushRate(t *testing.T) {
+	var logged bytes.Buffer
+	repo := &mockStagingRepo{count: 5}
+	f := NewStagingFlusher(repo, repo, StagingFlusherConfig{MaxAge: time.Hour,
+		DiskUsed: func(context.Context) (float64, bool) { return 0.1, true }}, slog.New(slog.NewTextHandler(&logged, nil)))
+
+	f.gcOnce(context.Background()) // first pass: no interval yet
+	if strings.Contains(logged.String(), "flushed_rows_per_s") {
+		t.Fatalf("first pass reported a rate: %s", logged.String())
+	}
+	if err := f.commitChunk(context.Background(), stagingChunk{
+		traceIDs: []string{"a"}, spans: make([]repository.Span, 40), interesting: make([]repository.Span, 3),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.lastRate = f.lastRate.Add(-10 * time.Second)
+	logged.Reset()
+	f.gcOnce(context.Background())
+	if !strings.Contains(logged.String(), "flushed_rows_per_s=3.99") || !strings.Contains(logged.String(), "stored_rows_per_s=0.29") {
+		t.Errorf("rate line missing 40 rows over 10 s (4/s) and 3 stored (0.3/s): %s", logged.String())
+	}
+}
