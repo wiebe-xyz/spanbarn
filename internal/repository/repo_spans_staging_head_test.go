@@ -2,20 +2,26 @@ package repository
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"testing"
 	"time"
+
+	"github.com/wiebe-xyz/spanbarn/internal/repository/engine"
 )
 
 // fillStaging inserts n staged rows, ~1 KB each, in ten-row traces. The first
 // old rows carry an ingested_at in the past; the rest are current.
 func fillStaging(t *testing.T, repo *Repository, n, old int) {
 	t.Helper()
-	_, err := repo.db.Exec(fmt.Sprintf(`WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM c WHERE i < %d)
+	err := repo.execLow(engine.FamilySpans, func(db *sql.DB) error {
+		_, err := db.Exec(fmt.Sprintf(`WITH RECURSIVE c(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM c WHERE i < %d)
 		INSERT INTO spans_staging (project_id, trace_id, span_id, name, service, start_time_us, duration_us, attributes, ingested_at)
 		SELECT 1, 'trace-' || (i / 10), 'span-' || i, 'op', 'svc', 1, 1, printf('%%.*c', 1000, 'x'),
 		       CASE WHEN i <= %d THEN datetime('now', '-3 hours') ELSE datetime('now') END
 		FROM c`, n, old))
+		return err
+	})
 	if err != nil {
 		t.Fatalf("fill staging: %v", err)
 	}
