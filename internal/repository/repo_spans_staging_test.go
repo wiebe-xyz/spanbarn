@@ -99,7 +99,7 @@ func TestStagingGCBackstop(t *testing.T) {
 		t.Fatalf("InsertSpansStaging: %v", err)
 	}
 	// Nothing older than an hour ago yet.
-	if d, _ := repo.DeleteStagingOlderThan(ctx, time.Now().Add(-time.Hour)); d != 0 {
+	if d, _ := repo.DeleteStagingOlderThan(ctx, time.Now().Add(-time.Hour)); len(d) != 0 {
 		t.Fatalf("expected 0 GC deletes, got %d", d)
 	}
 	// A future cutoff sweeps everything (bounded-growth guarantee).
@@ -107,8 +107,8 @@ func TestStagingGCBackstop(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DeleteStagingOlderThan: %v", err)
 	}
-	if d != 1 {
-		t.Fatalf("expected 1 GC delete, got %d", d)
+	if d[1] != 1 {
+		t.Fatalf("expected 1 GC delete for project 1, got %v", d)
 	}
 	if n, _ := repo.CountStagingRows(ctx); n != 0 {
 		t.Fatalf("expected staging empty after GC, got %d", n)

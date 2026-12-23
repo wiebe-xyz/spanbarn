@@ -147,6 +147,10 @@ type TraceBufferConfig struct {
 	// raised rather than silently losing telemetry. 0 disables the cap
 	// (unbounded memory, dev only).
 	MaxSpans int // SPANBARN_TRACE_BUFFER_MAX_SPANS (default 50000)
+	// MaxTraceSpans caps the spans one trace may hold in the buffer, so a
+	// single huge trace cannot evict and refuse everyone else's. A root span and
+	// an error span still get in up to twice the cap. 0 disables the cap.
+	MaxTraceSpans int // SPANBARN_TRACE_BUFFER_MAX_TRACE_SPANS (default 5000)
 	// TTLSeconds is how long the buffer holds a trace before making its
 	// sampling decision. Longer catches later error spans; shorter holds fewer
 	// spans for the same ingest rate.

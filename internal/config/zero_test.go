@@ -16,6 +16,7 @@ func TestZeroSwitchesOffDocumentedSettings(t *testing.T) {
 		{"SPANBARN_INGEST_REJECT_DISK_PCT", 95, func(c Config) int { return c.Storage.IngestRejectDiskPct }, "0 disables shedding"},
 		{"SPANBARN_READ_BUDGET_SECONDS", 10, func(c Config) int { return c.Tuning.ReadBudgetSeconds }, "0 turns the budget off"},
 		{"SPANBARN_TRACE_BUFFER_MAX_SPANS", 50000, func(c Config) int { return c.TraceBuffer.MaxSpans }, "0 disables the cap"},
+		{"SPANBARN_TRACE_BUFFER_MAX_TRACE_SPANS", 5000, func(c Config) int { return c.TraceBuffer.MaxTraceSpans }, "0 disables the per-trace cap"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.key, func(t *testing.T) {

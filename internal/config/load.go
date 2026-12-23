@@ -124,6 +124,7 @@ func loadTraceBuffer() TraceBufferConfig {
 	return TraceBufferConfig{
 		WindowSeconds:        getenvInt("SPANBARN_TRACE_BUFFER_WINDOW_SECONDS", 90),
 		MaxSpans:             getenvIntAllowZero("SPANBARN_TRACE_BUFFER_MAX_SPANS", 50000),
+		MaxTraceSpans:        getenvIntAllowZero("SPANBARN_TRACE_BUFFER_MAX_TRACE_SPANS", 5000),
 		TTLSeconds:           getenvInt("SPANBARN_TRACE_BUFFER_TTL_SECONDS", 600),
 		RootGraceSeconds:     getenvIntAllowZero("SPANBARN_TRACE_BUFFER_ROOT_GRACE_SECONDS", 30),
 		MinPerHour:           getenvIntAllowZero("SPANBARN_TRACE_BUFFER_MIN_TRACES_PER_HOUR", 1),

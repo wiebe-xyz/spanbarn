@@ -24,6 +24,7 @@ func newTraceBuffer(cfg config.Config, lookup tracebuffer.SampleRatioLookup, log
 		MinTracesPerHour: cfg.TraceBuffer.MinPerHour,
 	}
 	tb := tracebuffer.NewTraceBufferWithRules(ttl, cfg.TraceBuffer.MaxSpans, rules, lookup, logger)
+	tb.SetMaxTraceSpans(cfg.TraceBuffer.MaxTraceSpans)
 	tb.SetRootGrace(time.Duration(cfg.TraceBuffer.RootGraceSeconds) * time.Second)
 	return tb
 }
@@ -62,6 +63,11 @@ func registerTraceBufferGauges(rec *selfmetrics.Recorder, tb *tracebuffer.TraceB
 	rec.RegisterGauge("spanbarn.trace_buffer.spans_lost", nil, func() float64 {
 		st := tb.Stats()
 		return float64(st.RefusedSpans + st.EvictedKeptSpans + st.UndeliveredSpans)
+	})
+	// Spans refused because their trace was over the per-trace cap. A rising
+	// value means one trace is flooding the buffer.
+	rec.RegisterGauge("spanbarn.trace_buffer.trace_capped_spans", nil, func() float64 {
+		return float64(tb.Stats().TraceCappedSpans)
 	})
 	// Decisions late spans follow. An eviction means the cap dropped a
 	// decision before the TTL, and a late span of that trace was decided again
