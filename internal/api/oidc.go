@@ -20,8 +20,15 @@ import (
 // would otherwise send the freshly-authenticated user to an attacker's site.
 func safeNextPath(next string) string {
 	if next == "" || !strings.HasPrefix(next, "/") ||
-		strings.HasPrefix(next, "//") || strings.HasPrefix(next, "/\\") {
+		strings.HasPrefix(next, "//") || strings.ContainsRune(next, '\\') {
 		return "/"
+	}
+	// Browsers strip tabs and newlines inside a URL, so "/\t/host" reads as
+	// "//host". Any control character collapses the path.
+	for _, c := range next {
+		if c < 0x20 || c == 0x7f {
+			return "/"
+		}
 	}
 	return next
 }

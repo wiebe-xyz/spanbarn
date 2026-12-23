@@ -13,6 +13,9 @@ func TestSafeNextPath(t *testing.T) {
 		"/\\evil.com":      "/", // backslash trick
 		"javascript:alert": "/", // scheme, no leading slash
 		"evil":             "/", // relative, no leading slash
+		"/\t/host":         "/", // browsers strip the tab, leaving //host
+		"/\n/host":         "/",
+		"/\\\\host":        "/",
 	}
 	for in, want := range safe {
 		if got := safeNextPath(in); got != want {
