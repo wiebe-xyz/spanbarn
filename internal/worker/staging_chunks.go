@@ -81,6 +81,8 @@ func (f *StagingFlusher) commitChunk(ctx context.Context, c stagingChunk) error 
 	if err != nil {
 		return err
 	}
+	f.flushedRows.Add(int64(len(c.spans)))
+	f.storedRows.Add(int64(len(c.interesting)))
 	if f.accumulator != nil {
 		f.accumulator.AddBatch(c.spans)
 	}

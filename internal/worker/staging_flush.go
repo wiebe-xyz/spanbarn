@@ -64,6 +64,11 @@ type StagingFlusher struct {
 	cfg          StagingFlusherConfig
 	logger       *slog.Logger
 
+	flushedRows  atomic.Int64 // staged rows moved out of staging, cumulative
+	storedRows   atomic.Int64 // of those, spans stored in the indexed table
+	lastRate     time.Time    // when the flush rate was last logged
+	lastFlushed  int64
+	lastStored   int64
 	oldestAgeSec atomic.Int64 // age of the oldest staged row at the last GC pass
 	lastBacklog  time.Time    // when the backlog alert last logged
 }
@@ -226,6 +231,7 @@ func (f *StagingFlusher) gcOnce(ctx context.Context) {
 		attrs = append(attrs, "oldest_age_s", int64(age.Seconds()))
 		f.alertBacklog(age, n)
 	}
+	attrs = append(attrs, f.flushRate()...)
 	f.logger.Info("staging depth", attrs...)
 }
 
@@ -253,6 +259,30 @@ func (f *StagingFlusher) alertBacklog(age time.Duration, rows int64) {
 	f.lastBacklog = time.Now()
 	f.logger.Error("staging backlog: the oldest unprocessed span is older than the alert limit, trace search shows nothing newer than it",
 		"oldest_age_min", int(age.Minutes()), "limit_min", int(BacklogAlertAfter.Minutes()), "rows", rows)
+}
+
+// FlushedRows is the staged rows the flush has moved out of staging since start.
+func (f *StagingFlusher) FlushedRows() float64 { return float64(f.flushedRows.Load()) }
+
+// StoredRows is the spans the flush has stored in the indexed table since start.
+func (f *StagingFlusher) StoredRows() float64 { return float64(f.storedRows.Load()) }
+
+// flushRate returns log attributes with the rows moved and stored per second
+// since the last call, so a log line says whether the flush keeps up with the
+// rows arriving (compare with the depth in the same line). The first call has
+// no interval to measure and returns nothing.
+func (f *StagingFlusher) flushRate() []any {
+	now, flushed, stored := time.Now(), f.flushedRows.Load(), f.storedRows.Load()
+	prev, prevFlushed, prevStored := f.lastRate, f.lastFlushed, f.lastStored
+	f.lastRate, f.lastFlushed, f.lastStored = now, flushed, stored
+	secs := now.Sub(prev).Seconds()
+	if prev.IsZero() || secs <= 0 {
+		return nil
+	}
+	return []any{
+		"flushed_rows_per_s", float64(flushed-prevFlushed) / secs,
+		"stored_rows_per_s", float64(stored-prevStored) / secs,
+	}
 }
 
 // dropAllowed reports whether rows past MaxAge may be dropped now: always when

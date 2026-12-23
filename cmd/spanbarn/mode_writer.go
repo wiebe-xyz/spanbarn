@@ -275,6 +275,8 @@ func (w *writerMode) startQueueWorker() {
 	// trace off the hot path, with a hard-age GC so staging can't grow unbounded.
 	if cfg.TraceBuffer.StagingEnabled {
 		flusher := newStagingFlusher(cfg, w.queryRepo, w.repo, w.accumulator, boringPolicy, minuteFloor, hourFloor, w.logger)
+		w.selfRec.RegisterGauge("spanbarn.staging.flushed_rows", nil, flusher.FlushedRows)
+		w.selfRec.RegisterGauge("spanbarn.staging.stored_rows", nil, flusher.StoredRows)
 		w.selfRec.RegisterGauge("spanbarn.staging.oldest_age_seconds", nil, flusher.OldestStagingAgeSeconds)
 		safeGo("staging-flusher", &w.wg, func() { flusher.Run(w.workerCtx) })
 	}
