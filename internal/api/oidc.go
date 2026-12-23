@@ -79,8 +79,7 @@ func (s *Server) handleOIDCLogin(w http.ResponseWriter, r *http.Request) {
 	verifier := oauth2.GenerateVerifier()
 	authURL, err := s.oidc.AuthorizeURL(state, nonce, verifier)
 	if err != nil {
-		s.logger.Warn("oidc: build authorize url", "error", err)
-		writeError(w, http.StatusServiceUnavailable, "oidc unavailable", "")
+		s.oidcFailure(w, r, oidcCodeUnavailable, "build authorize url: "+err.Error(), "oidc unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	secure := isSecureRequest(r)
@@ -109,18 +108,17 @@ func (s *Server) parseOIDCCallback(w http.ResponseWriter, r *http.Request) (oidc
 	stateCookie, err := r.Cookie(oidcStateCookie)
 	state, verifier, hasVerifier := strings.Cut(stateCookieValue(stateCookie, err), "|")
 	if state == "" || state != r.URL.Query().Get("state") || !hasVerifier || verifier == "" {
-		s.logger.Warn("oidc: state mismatch")
-		writeError(w, http.StatusBadRequest, "oidc state mismatch", "")
+		s.oidcStaleFlow(w, r, "state mismatch", "oidc state mismatch")
 		return oidcCallbackInput{}, false
 	}
 	nonceCookie, err := r.Cookie(oidcNonceCookie)
 	if err != nil || nonceCookie.Value == "" {
-		writeError(w, http.StatusBadRequest, "oidc nonce missing", "")
+		s.oidcStaleFlow(w, r, "nonce missing", "oidc nonce missing")
 		return oidcCallbackInput{}, false
 	}
 	code := r.URL.Query().Get("code")
 	if code == "" {
-		writeError(w, http.StatusBadRequest, "oidc code missing", "")
+		s.oidcFailure(w, r, oidcCodeFailed, "code missing", "oidc code missing", http.StatusBadRequest)
 		return oidcCallbackInput{}, false
 	}
 	return oidcCallbackInput{code: code, nonce: nonceCookie.Value, verifier: verifier}, true
@@ -155,7 +153,11 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.sessions == nil {
-		writeError(w, http.StatusServiceUnavailable, "session unavailable", "")
+		s.oidcFailure(w, r, oidcCodeUnavailable, "sessions not configured", "session unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if providerErr := r.URL.Query().Get("error"); providerErr != "" {
+		s.oidcFailure(w, r, oidcProviderErrorCode(providerErr), "provider returned "+providerErr, "oidc "+providerErr, http.StatusBadRequest)
 		return
 	}
 	in, ok := s.parseOIDCCallback(w, r)
@@ -164,15 +166,14 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	exchanged, err := s.oidc.ExchangeFull(r.Context(), in.code, in.nonce, in.verifier)
 	if err != nil {
-		s.logger.Warn("oidc: exchange failed", "error", err)
-		writeError(w, http.StatusUnauthorized, "oidc exchange failed", "")
+		s.oidcFailure(w, r, oidcCodeFailed, "exchange failed: "+err.Error(), "oidc exchange failed", http.StatusUnauthorized)
 		return
 	}
 	claims := exchanged.Claims
 	if !s.oidc.Allowed(claims) {
 		s.logger.Warn("oidc: access denied",
 			"sub", claims.Subject, "organization_id", claims.OrganizationID, "roles", claims.Roles)
-		writeError(w, http.StatusForbidden, oidcAccessDenied, "")
+		s.oidcFailure(w, r, oidcCodeDenied, "access denied", oidcAccessDenied, http.StatusForbidden)
 		return
 	}
 	token, expires, err := s.sessions.Create(oidcUsername(claims), "oidc", &session.OIDCData{
@@ -184,7 +185,12 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		s.logger.Error("oidc: create session row", "error", err)
-		writeError(w, http.StatusServiceUnavailable, "session unavailable", "")
+		if !wantsHTML(r) {
+			writeError(w, http.StatusServiceUnavailable, "session unavailable", "")
+			return
+		}
+		clearOIDCFlowCookies(w, isSecureRequest(r), oidcStateCookie, oidcNonceCookie, oidcNextCookie, oidcRetryCookie)
+		http.Redirect(w, r, "/login?error="+oidcCodeUnavailable, http.StatusFound)
 		return
 	}
 	secure := isSecureRequest(r)
@@ -219,6 +225,7 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		next = safeNextPath(c.Value)
 	}
 	http.SetCookie(w, oidcShortLivedCookie(oidcNextCookie, "", secure))
+	http.SetCookie(w, oidcShortLivedCookie(oidcRetryCookie, "", secure))
 	// Prevent the browser from caching this redirect — a cached response
 	// would replay the already-consumed authorization code on reload.
 	w.Header().Set("Cache-Control", "no-store")
