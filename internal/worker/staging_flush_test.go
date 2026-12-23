@@ -1,8 +1,11 @@
 package worker
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,7 +18,8 @@ type mockStagingRepo struct {
 	committed       [][]repository.Span
 	committedTraces [][]string
 	gcCutoff        time.Time
-	gcDeleted       int64
+	gcDeleted       map[int64]int64
+	oldest          time.Time
 	count           int64
 	commits         int
 	failCommit      int // the 1-based commit call that fails; 0 never fails
@@ -55,7 +59,10 @@ func (m *mockStagingRepo) CommitStagingTracePart(_ context.Context, key reposito
 	m.parts = append(m.parts, partCommit{len(stagedIDs), len(interesting), refresh})
 	return nil
 }
-func (m *mockStagingRepo) DeleteStagingOlderThan(_ context.Context, cutoff time.Time) (int64, error) {
+func (m *mockStagingRepo) OldestStagingIngestedAt(_ context.Context) (time.Time, error) {
+	return m.oldest, nil
+}
+func (m *mockStagingRepo) DeleteStagingOlderThan(_ context.Context, cutoff time.Time) (map[int64]int64, error) {
 	m.gcCutoff = cutoff
 	return m.gcDeleted, nil
 }
@@ -104,10 +111,72 @@ func TestStagingFlusherFlushOnce(t *testing.T) {
 }
 
 func TestStagingFlusherGCUsesMaxAge(t *testing.T) {
-	repo := &mockStagingRepo{gcDeleted: 3, count: 10}
+	repo := &mockStagingRepo{gcDeleted: map[int64]int64{4: 3}, count: 10}
 	f := NewStagingFlusher(repo, repo, StagingFlusherConfig{MaxAge: 10 * time.Minute}, nil)
 	f.gcOnce(context.Background())
 	if age := time.Since(repo.gcCutoff); age < 9*time.Minute || age > 11*time.Minute {
 		t.Fatalf("gc cutoff should be ~MaxAge ago, was %v ago", age)
+	}
+}
+
+// With a disk reading wired in, rows past MaxAge stay until the volume is at the
+// drop fraction, and the drop names the lost spans per project.
+func TestStagingFlusherGCKeepsUnprocessedRowsWhileTheVolumeHasRoom(t *testing.T) {
+	used := 0.60
+	cfg := StagingFlusherConfig{MaxAge: time.Hour, DiskUsed: func(context.Context) (float64, bool) { return used, true }}
+
+	repo := &mockStagingRepo{gcDeleted: map[int64]int64{131: 7, 46: 2}, count: 10}
+	f := NewStagingFlusher(repo, repo, cfg, nil)
+	f.gcOnce(context.Background())
+	if !repo.gcCutoff.IsZero() {
+		t.Fatal("rows past MaxAge were deleted with the volume at 60%")
+	}
+
+	used = 0.93
+	var logged bytes.Buffer
+	f = NewStagingFlusher(repo, repo, cfg, slog.New(slog.NewTextHandler(&logged, nil)))
+	f.gcOnce(context.Background())
+	if repo.gcCutoff.IsZero() {
+		t.Fatal("rows past MaxAge were kept with the volume at 93%")
+	}
+	if out := logged.String(); !strings.Contains(out, "131:7") || !strings.Contains(out, "46:2") {
+		t.Errorf("drop log does not name the lost spans per project: %s", out)
+	}
+}
+
+// A disk reading that cannot be taken keeps the rows.
+func TestStagingFlusherGCKeepsRowsWhenTheVolumeCannotBeRead(t *testing.T) {
+	repo := &mockStagingRepo{gcDeleted: map[int64]int64{1: 1}}
+	f := NewStagingFlusher(repo, repo, StagingFlusherConfig{MaxAge: time.Hour,
+		DiskUsed: func(context.Context) (float64, bool) { return 0.99, false }}, nil)
+	f.gcOnce(context.Background())
+	if !repo.gcCutoff.IsZero() {
+		t.Fatal("rows were deleted without a disk reading")
+	}
+}
+
+// The oldest staged span waiting past the limit logs an ERROR, once per
+// interval, and below the limit nothing is logged.
+func TestStagingFlusherAlertsWhenTheOldestSpanIsStale(t *testing.T) {
+	var logged bytes.Buffer
+	repo := &mockStagingRepo{count: 5, oldest: time.Now().Add(-45 * time.Minute)}
+	f := NewStagingFlusher(repo, repo, StagingFlusherConfig{MaxAge: 12 * time.Hour,
+		DiskUsed: func(context.Context) (float64, bool) { return 0.1, true }}, slog.New(slog.NewTextHandler(&logged, nil)))
+
+	f.gcOnce(context.Background())
+	f.gcOnce(context.Background())
+	if got := strings.Count(logged.String(), "level=ERROR"); got != 1 {
+		t.Errorf("%d ERROR lines for a 45 minute backlog over two passes, want 1", got)
+	}
+	if got := f.OldestStagingAgeSeconds(); got < 44*60 {
+		t.Errorf("oldest age gauge = %v s, want about 2700", got)
+	}
+
+	logged.Reset()
+	repo.oldest = time.Now().Add(-5 * time.Minute)
+	f.lastBacklog = time.Time{}
+	f.gcOnce(context.Background())
+	if strings.Contains(logged.String(), "level=ERROR") {
+		t.Errorf("a 5 minute backlog logged an ERROR: %s", logged.String())
 	}
 }

@@ -110,6 +110,10 @@ type TraceBuffer struct {
 	anyQ          []string
 	anyHead       int
 
+	// maxTraceSpans caps the spans one trace may hold. See tracecap.go.
+	maxTraceSpans int
+	traceCapped   int64 // spans refused by the per-trace cap, cumulative
+
 	// Loss counters. Windowed values feed the flush log and reset each Flush;
 	// the totals are cumulative and feed Stats.
 	refused        int64
@@ -163,6 +167,7 @@ type bufferedTrace struct {
 	sacrificial bool      // the ratio sample skips it; evict this one first
 	seq         uint64    // arrival order among traces
 	droppedAs   spanledger.Column
+	capLogged   bool // the per-trace cap logged this trace
 }
 
 // hasRoot reports whether the trace's root span arrived.
@@ -198,6 +203,9 @@ type BufferStats struct {
 	// UncarriedDrops is dropped traces that waited out carryWait with no
 	// carrier held for them, so no stored weight counts them.
 	UncarriedDrops int64
+	// TraceCappedSpans is spans refused because their trace was over the
+	// per-trace cap.
+	TraceCappedSpans int64
 	// DecidedTraces is the decisions held for late spans to follow.
 	DecidedTraces int
 	// DecidedEvicted is decisions the cap dropped before the TTL. A late span
@@ -237,20 +245,21 @@ func NewTraceBufferWithRules(ttl time.Duration, maxSpans int, rules RescueRules,
 	}
 	ch := make(chan []model.SpanRecord, 256)
 	tb := &TraceBuffer{
-		traces:    make(map[string]*bufferedTrace),
-		ttl:       ttl,
-		lookup:    lookup,
-		logger:    logger,
-		maxSpans:  maxSpans,
-		rootGrace: DefaultRootGrace,
-		decided:   newDecidedTraces(ttl, DefaultMaxDecidedTraces),
-		rescue:    rules.normalised(),
-		carry:     newCarryTally(maxSpans),
-		out:       ch,
-		Out:       ch,
-		stop:      make(chan struct{}),
-		gcDone:    make(chan struct{}),
-		now:       time.Now,
+		traces:        make(map[string]*bufferedTrace),
+		ttl:           ttl,
+		lookup:        lookup,
+		logger:        logger,
+		maxSpans:      maxSpans,
+		maxTraceSpans: DefaultMaxTraceSpans,
+		rootGrace:     DefaultRootGrace,
+		decided:       newDecidedTraces(ttl, DefaultMaxDecidedTraces),
+		rescue:        rules.normalised(),
+		carry:         newCarryTally(maxSpans),
+		out:           ch,
+		Out:           ch,
+		stop:          make(chan struct{}),
+		gcDone:        make(chan struct{}),
+		now:           time.Now,
 	}
 	if tb.rescue.MinTracesPerHour > 0 {
 		tb.floor = sampling.NewBucketFloor(time.Hour)
@@ -274,6 +283,9 @@ func (tb *TraceBuffer) Add(rec model.SpanRecord) {
 	isErr := isErrorStatus(rec.Status)
 	tr := tb.traces[rec.TraceID]
 	if tr == nil && tb.decided.follow(rec) {
+		return
+	}
+	if tb.overTraceCap(tr, rec) {
 		return
 	}
 	protected := isErr || (tr != nil && tr.hasError)
@@ -315,45 +327,6 @@ func (tb *TraceBuffer) Add(rec model.SpanRecord) {
 	}
 }
 
-// relabel recomputes a trace's eviction hint now that its root operation is
-// known. A trace can only gain protection here or lose it; nextVictim re-checks
-// the flag, so a stale sacrificeQ entry is harmless. Caller holds the lock.
-func (tb *TraceBuffer) relabel(tr *bufferedTrace) {
-	was := tr.sacrificial
-	tr.sacrificial = !tb.sampledIn(tr.projectID, tr.rootOp, tr.id)
-	if tr.sacrificial && !was {
-		tb.sacrificeQ = append(tb.sacrificeQ, tr.id)
-	}
-}
-
-// newTrace registers a new buffered trace and queues it for eviction. Caller
-// holds the lock.
-func (tb *TraceBuffer) newTrace(rec model.SpanRecord) *bufferedTrace {
-	// The root operation is only known if this first span happens to be the
-	// root; otherwise the lookup falls back to the project/global ratio. That
-	// is fine — this decision only orders eviction, it never decides whether a
-	// trace is stored. keep() re-decides authoritatively at flush time.
-	op := ""
-	if rec.ParentSpanID == "" {
-		op = rec.Name
-	}
-	tb.seq++
-	tr := &bufferedTrace{
-		id:          rec.TraceID,
-		seq:         tb.seq,
-		rootOp:      op,
-		projectID:   rec.ProjectID,
-		firstSeen:   tb.now(),
-		sacrificial: !tb.sampledIn(rec.ProjectID, op, rec.TraceID),
-	}
-	tb.traces[rec.TraceID] = tr
-	tb.anyQ = append(tb.anyQ, rec.TraceID)
-	if tr.sacrificial {
-		tb.sacrificeQ = append(tb.sacrificeQ, rec.TraceID)
-	}
-	return tr
-}
-
 // Stats returns a point-in-time view of the buffer.
 func (tb *TraceBuffer) Stats() BufferStats {
 	held, carried, uncarried := tb.carry.stats()
@@ -371,6 +344,7 @@ func (tb *TraceBuffer) Stats() BufferStats {
 		EvictedKeptSpans:        tb.evictedKTotal,
 		RescuedAtCapSpans:       tb.evictedRTotal,
 		UndeliveredSpans:        tb.undeliverTotal,
+		TraceCappedSpans:        tb.traceCapped,
 		DecidedTraces:           len(tb.decided.m),
 		DecidedEvicted:          tb.decided.evicted,
 		LateSpansKept:           tb.decided.lateKept,

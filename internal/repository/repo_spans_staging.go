@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -68,15 +69,24 @@ func (r *Repository) InsertSpansStaging(ctx context.Context, spans []Span) error
 	})
 }
 
-// ReadyStagingTraceIDs returns up to limit trace_ids whose oldest staged span is
-// older than cutoff (i.e. the trace has had the full buffering window to arrive),
-// oldest first. The GROUP BY is served by the trace_id index and the table stays
-// small (continuously drained), so this is cheap.
+// stagingHeadRows is how many of the oldest staged rows (by id) one query
+// reads. Ids are monotonic with ingested_at, so the oldest rows are the head of
+// the table, and a query that reads only the head costs the same whether the
+// table holds a thousand rows or ten million. A query keyed on ingested_at
+// instead read every row (the table has no index on it), and at 1.7M rows that
+// held the single writer for 35 s a minute.
+const stagingHeadRows = 4000
+
+// ReadyStagingTraceIDs returns up to limit trace_ids with a staged span older
+// than cutoff (i.e. the trace has had the full buffering window to arrive),
+// oldest first. It reads the first stagingHeadRows rows by id only: a trace
+// that has an old row is ready, and old rows are at the head.
 func (r *Repository) ReadyStagingTraceIDs(ctx context.Context, cutoff time.Time, limit int) ([]string, error) {
 	rows, err := r.db.QueryContext(ctx,
-		`SELECT trace_id FROM spans_staging
-		 GROUP BY trace_id HAVING MIN(ingested_at) < ?
-		 ORDER BY MIN(ingested_at) LIMIT ?`, cutoff.UTC(), limit)
+		`SELECT trace_id FROM (
+			SELECT id, trace_id, ingested_at FROM spans_staging ORDER BY id LIMIT ?
+		 ) WHERE ingested_at < ?
+		 GROUP BY trace_id ORDER BY MIN(id) LIMIT ?`, stagingHeadRows, cutoff.UTC(), limit)
 	if err != nil {
 		return nil, err
 	}
@@ -243,27 +253,50 @@ func insertStagedSpansTx(ctx context.Context, tx *sql.Tx, spans []Span) error {
 	return nil
 }
 
-// DeleteStagingOlderThan is the hard cleanup backstop: it drops any staged row
-// older than cutoff regardless of whether the flush processed it, guaranteeing
-// spans_staging can never grow without bound if the flush stalls. It sheds the
-// oldest rows (graceful degradation) rather than letting the table grow.
-func (r *Repository) DeleteStagingOlderThan(ctx context.Context, cutoff time.Time) (int64, error) {
-	// Batched so a large backlog (e.g. rows accumulated across a restart) is never
-	// deleted in one statement that holds the single write connection for tens of
-	// seconds and wedges the writer. Rows are inserted in ~ingested_at order
-	// (monotonic rowid), so each LIMIT batch's scan hits the oldest rows first and
-	// returns fast even without a standalone ingested_at index on staging.
+// DeleteStagingOlderThan drops staged rows older than cutoff regardless of
+// whether the flush processed them. It deletes in batches of retentionDeleteBatch
+// from the head of the table, each batch its own write job, so the writer is
+// never held for long. Each batch looks only at the oldest retentionDeleteBatch
+// rows by id and deletes those older than cutoff; ids are monotonic with
+// ingested_at, so a batch with fewer old rows than its size is the last one. It
+// returns the rows deleted per project, so the caller can say whose spans went.
+// Matching on ingested_at over the whole table would read every row.
+func (r *Repository) DeleteStagingOlderThan(ctx context.Context, cutoff time.Time) (map[int64]int64, error) {
 	c := cutoff.UTC()
-	return r.batchedDelete(ctx, engine.FamilySpans, func(db *sql.DB) (int64, error) {
-		res, e := db.ExecContext(ctx,
-			`DELETE FROM spans_staging WHERE rowid IN (SELECT rowid FROM spans_staging WHERE ingested_at < ? LIMIT ?)`,
-			c, retentionDeleteBatch)
+	perProject := map[int64]int64{}
+	_, err := r.batchedDelete(ctx, engine.FamilySpans, func(db *sql.DB) (int64, error) {
+		rows, e := db.QueryContext(ctx,
+			`DELETE FROM spans_staging WHERE id IN (
+				SELECT id FROM (SELECT id, ingested_at FROM spans_staging ORDER BY id LIMIT ?)
+				WHERE ingested_at < ?) RETURNING project_id`,
+			retentionDeleteBatch, c)
 		if e != nil {
 			return 0, e
 		}
-		n, _ := res.RowsAffected()
-		return n, nil
+		defer rows.Close()
+		var n int64
+		for rows.Next() {
+			var project int64
+			if e := rows.Scan(&project); e != nil {
+				return n, e
+			}
+			perProject[project]++
+			n++
+		}
+		return n, rows.Err()
 	})
+	return perProject, err
+}
+
+// OldestStagingIngestedAt returns when the oldest staged row arrived, zero when
+// staging is empty. It reads the first row by id.
+func (r *Repository) OldestStagingIngestedAt(ctx context.Context) (time.Time, error) {
+	var at time.Time
+	err := r.db.QueryRowContext(ctx, `SELECT ingested_at FROM spans_staging ORDER BY id LIMIT 1`).Scan(&at)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, nil
+	}
+	return at, err
 }
 
 // CountStagingRows returns the current staging depth for observability.
