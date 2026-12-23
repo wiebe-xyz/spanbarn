@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent, type ReactElement } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Activity } from 'lucide-react'
 import { api, ApiError } from '../api/client'
+import { signinErrorMessage } from '../signinError'
 
 interface OIDCClientConfig {
   oidc?: { enabled?: boolean; loginURL?: string }
@@ -36,10 +37,14 @@ export function LoginPage(): ReactElement {
   // state instead of auto-restarting OIDC, which would bounce the just-signed-out
   // user straight back to the IdP login.
   const loggedOut = new URLSearchParams(window.location.search).has('logged_out')
-  const [redirecting, setRedirecting] = useState(!loggedOut)
+  // Set by a failed sign-in callback (/login?error=<code>): show the message
+  // and a "Sign in again" button, never auto-restart (that would loop).
+  const errorCode = new URLSearchParams(window.location.search).get('error')
+  const notice = loggedOut ? "You've been signed out." : errorCode !== null ? signinErrorMessage(errorCode) : null
+  const [redirecting, setRedirecting] = useState(notice === null)
 
   useEffect(() => {
-    if (loggedOut) return // signed-out landing — do not auto-restart OIDC
+    if (notice !== null) return // notice landing — do not auto-restart OIDC
     let cancelled = false
     void maybeRedirectToOIDC().then((redirected) => {
       if (!cancelled && !redirected) setRedirecting(false)
@@ -47,7 +52,7 @@ export function LoginPage(): ReactElement {
     return () => {
       cancelled = true
     }
-  }, [loggedOut])
+  }, [notice])
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault()
@@ -84,7 +89,7 @@ export function LoginPage(): ReactElement {
     )
   }
 
-  if (loggedOut) {
+  if (notice !== null) {
     return (
       <div
         style={{
@@ -111,8 +116,11 @@ export function LoginPage(): ReactElement {
           <div style={{ fontSize: 26, fontWeight: 800, letterSpacing: '-0.5px' }}>
             Span<span style={{ color: 'var(--accent)' }}>Barn</span>
           </div>
-          <div style={{ fontSize: 15, color: 'var(--text-muted)', margin: '1.25rem 0 1.75rem' }}>
-            You've been signed out.
+          <div
+            role={loggedOut ? undefined : 'alert'}
+            style={{ fontSize: 15, color: 'var(--text-muted)', margin: '1.25rem 0 1.75rem' }}
+          >
+            {notice}
           </div>
           <a
             href="/api/v1/oidc/login"
@@ -130,7 +138,7 @@ export function LoginPage(): ReactElement {
               textDecoration: 'none',
             }}
           >
-            Sign in
+            {loggedOut ? 'Sign in' : 'Sign in again'}
           </a>
         </div>
       </div>
