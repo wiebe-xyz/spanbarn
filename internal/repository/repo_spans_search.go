@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"strings"
@@ -41,7 +42,10 @@ type TraceSummaryRow struct {
 // minSpans→span_count. Error traces stay listed until the error cutoff because
 // their summaries are retained that long (see repo_trace_summaries.go), so
 // dropping the old spans∪error_samples UNION does not lose them.
-func (r *Repository) SearchTraceSummaries(f SpanFilter, minSpans int) ([]TraceSummaryRow, error) {
+//
+// The search stops when ctx ends or after the query timeout, whichever comes
+// first: an open read keeps the write-ahead log from being truncated.
+func (r *Repository) SearchTraceSummaries(ctx context.Context, f SpanFilter, minSpans int) ([]TraceSummaryRow, error) {
 	f, err := r.withCalc(f)
 	if err != nil {
 		return nil, err
@@ -68,8 +72,11 @@ func (r *Repository) SearchTraceSummaries(f SpanFilter, minSpans int) ([]TraceSu
 		q = errorsFirstSummaryQuery(whereSQL, limit, f.Offset)
 		args = append(args, args...)
 	}
+	// The driver interrupts a statement only up to its first row. MATERIALIZED
+	// makes SQLite read the whole page before it returns that row.
+	q = "WITH page AS MATERIALIZED (" + q + ") SELECT * FROM page"
 
-	ctx, cancel := r.queryContext()
+	ctx, cancel := context.WithTimeout(ctx, r.queryTimeout)
 	defer cancel()
 	rows, err := r.db.QueryContext(ctx, q, args...)
 	if err != nil {
@@ -83,8 +90,8 @@ func (r *Repository) SearchTraceSummaries(f SpanFilter, minSpans int) ([]TraceSu
 		return nil, nil
 	}
 
-	r.attachPromptStats(order, byTrace)
-	r.attachSpanAvailability(order, byTrace)
+	r.attachPromptStats(ctx, order, byTrace)
+	r.attachSpanAvailability(ctx, order, byTrace)
 
 	out := make([]TraceSummaryRow, 0, len(order))
 	for _, t := range order {
@@ -153,11 +160,9 @@ func scanTraceSummaryRows(rows *sql.Rows, limit int) ([]string, map[string]*Trac
 
 // attachPromptStats enriches the page with model and prompt count from
 // prompt_records. A failing enrichment query leaves the rows without them.
-func (r *Repository) attachPromptStats(order []string, byTrace map[string]*TraceSummaryRow) {
+func (r *Repository) attachPromptStats(ctx context.Context, order []string, byTrace map[string]*TraceSummaryRow) {
 	placeholders, args := traceIDArgs(order)
 	q := fmt.Sprintf(`SELECT trace_id, MIN(model), COUNT(*) FROM prompt_records WHERE trace_id IN (%s) GROUP BY trace_id`, placeholders)
-	ctx, cancel := r.queryContext()
-	defer cancel()
 	rows, err := r.reader(engine.FamilyPrompts).QueryContext(ctx, q, args...)
 	if err != nil {
 		return
@@ -181,15 +186,13 @@ func (r *Repository) attachPromptStats(order []string, byTrace map[string]*Trace
 // summary can outlive its spans, and its detail then answers 404; the flag lets
 // clients say so instead of linking to it. A failing lookup marks every row
 // available, so the list never hides a trace it could not check.
-func (r *Repository) attachSpanAvailability(order []string, byTrace map[string]*TraceSummaryRow) {
+func (r *Repository) attachSpanAvailability(ctx context.Context, order []string, byTrace map[string]*TraceSummaryRow) {
 	for _, row := range byTrace {
 		row.SpansAvailable = true
 	}
 	placeholders, ids := traceIDArgs(order)
 	q := fmt.Sprintf(`SELECT trace_id FROM spans WHERE trace_id IN (%[1]s)
 		UNION SELECT trace_id FROM error_samples WHERE trace_id IN (%[1]s)`, placeholders)
-	ctx, cancel := r.queryContext()
-	defer cancel()
 	rows, err := r.db.QueryContext(ctx, q, append(ids, ids...)...)
 	if err != nil {
 		return

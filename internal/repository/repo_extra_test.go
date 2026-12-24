@@ -352,7 +352,7 @@ func TestSearchTraceSummaries(t *testing.T) {
 
 	_ = repo.InsertSpans([]Span{root1, child1, root2, rootHealth})
 
-	rows, err := repo.SearchTraceSummaries(SpanFilter{ProjectID: p.ID, Limit: 10}, 0)
+	rows, err := repo.SearchTraceSummaries(t.Context(), SpanFilter{ProjectID: p.ID, Limit: 10}, 0)
 	if err != nil {
 		t.Fatalf("SearchTraceSummaries: %v", err)
 	}
@@ -361,7 +361,7 @@ func TestSearchTraceSummaries(t *testing.T) {
 	}
 
 	// Errors-first sort.
-	rows, err = repo.SearchTraceSummaries(SpanFilter{
+	rows, err = repo.SearchTraceSummaries(t.Context(), SpanFilter{
 		ProjectID: p.ID, Limit: 10, SortErrorsFirst: true,
 	}, 0)
 	if err != nil {
@@ -372,7 +372,7 @@ func TestSearchTraceSummaries(t *testing.T) {
 	}
 
 	// RootOnly filter: all 3 traces have root spans.
-	rows, err = repo.SearchTraceSummaries(SpanFilter{
+	rows, err = repo.SearchTraceSummaries(t.Context(), SpanFilter{
 		ProjectID: p.ID, Limit: 10, RootOnly: true,
 	}, 0)
 	if err != nil {
@@ -383,7 +383,7 @@ func TestSearchTraceSummaries(t *testing.T) {
 	}
 
 	// ExcludeOperations removes the single-span health trace.
-	rows, err = repo.SearchTraceSummaries(SpanFilter{
+	rows, err = repo.SearchTraceSummaries(t.Context(), SpanFilter{
 		ProjectID: p.ID, Limit: 10, ExcludeOperations: []string{"GET /health"},
 	}, 0)
 	if err != nil {

@@ -65,6 +65,10 @@ func (m *mockStagingRepo) CommitStagingTracePart(_ context.Context, key reposito
 	m.parts = append(m.parts, partCommit{len(stagedIDs), len(interesting), refresh})
 	return nil
 }
+func (m *mockStagingRepo) NewestSummaryIngestedAt(_ context.Context) (time.Time, error) {
+	return time.Now().Add(-3 * time.Minute), nil
+}
+
 func (m *mockStagingRepo) OldestStagingIngestedAt(_ context.Context) (time.Time, error) {
 	return m.oldest, nil
 }

@@ -24,6 +24,9 @@ type StagingReader interface {
 	// OldestStagingIngestedAt is the ingest time of the oldest staged row, zero
 	// when staging is empty. It reads one row from the head of the table.
 	OldestStagingIngestedAt(ctx context.Context) (time.Time, error)
+	// NewestSummaryIngestedAt is the ingest time of the newest trace in trace
+	// search, zero when there is none.
+	NewestSummaryIngestedAt(ctx context.Context) (time.Time, error)
 }
 
 // StagingRepository is the flusher's WRITE access (routes through the write
@@ -235,7 +238,7 @@ func (f *StagingFlusher) gcOnce(ctx context.Context) {
 		}
 		f.oldestAgeSec.Store(int64(age.Seconds()))
 		attrs = append(attrs, "oldest_age_s", int64(age.Seconds()))
-		f.alertBacklog(age, n)
+		f.alertBacklog(ctx, age, n)
 	}
 	attrs = append(attrs, f.flushRate()...)
 	f.logger.Info("staging depth", attrs...)
@@ -255,16 +258,22 @@ const (
 )
 
 // alertBacklog logs an ERROR when the oldest staged span has waited longer than
-// BacklogAlertAfter: nothing ingested in that time has reached trace search. On
+// BacklogAlertAfter: its spans are missing from trace search. The line says how
+// old the newest searchable trace is and how many rows wait, because the flush
+// also takes the newest rows, so search can be current while old spans wait. On
 // 2026-12-23 search showed nothing newer than 15:48 UTC for six hours and
 // nothing said so.
-func (f *StagingFlusher) alertBacklog(age time.Duration, rows int64) {
+func (f *StagingFlusher) alertBacklog(ctx context.Context, age time.Duration, rows int64) {
 	if age < BacklogAlertAfter || time.Since(f.lastBacklog) < backlogAlertInterval {
 		return
 	}
 	f.lastBacklog = time.Now()
-	f.logger.Error("staging backlog: the oldest unprocessed span is older than the alert limit, trace search shows nothing newer than it",
-		"oldest_age_min", int(age.Minutes()), "limit_min", int(BacklogAlertAfter.Minutes()), "rows", rows)
+	attrs := []any{"rows_waiting", rows, "oldest_waiting_min", int(age.Minutes()),
+		"limit_min", int(BacklogAlertAfter.Minutes())}
+	if newest, err := f.reader.NewestSummaryIngestedAt(ctx); err == nil && !newest.IsZero() {
+		attrs = append(attrs, "newest_searchable_age_min", int(time.Since(newest).Minutes()))
+	}
+	f.logger.Error("staging backlog: spans older than the alert limit are not in trace search yet", attrs...)
 }
 
 // FlushedRows is the staged rows the flush has moved out of staging since start.

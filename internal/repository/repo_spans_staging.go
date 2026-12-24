@@ -314,6 +314,29 @@ func (r *Repository) OldestStagingIngestedAt(ctx context.Context) (time.Time, er
 	return at, err
 }
 
+// NewestSummaryIngestedAt returns when the newest trace in the trace list
+// arrived, zero when the list is empty. It reads one row from each of the two
+// partial indexes on ingested_at.
+func (r *Repository) NewestSummaryIngestedAt(ctx context.Context) (time.Time, error) {
+	var newest time.Time
+	for _, hasError := range []string{"0", "1"} {
+		var at time.Time
+		err := r.db.QueryRowContext(ctx,
+			`SELECT ingested_at FROM trace_summaries WHERE has_error = `+hasError+
+				` ORDER BY ingested_at DESC LIMIT 1`).Scan(&at)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return time.Time{}, fmt.Errorf("newest trace summary: %w", err)
+		}
+		if at.After(newest) {
+			newest = at
+		}
+	}
+	return newest, nil
+}
+
 // CountStagingRows returns the current staging depth for observability.
 func (r *Repository) CountStagingRows(ctx context.Context) (int64, error) {
 	var n int64

@@ -15,7 +15,7 @@ type summaryRecorder struct {
 	cancel  func()
 }
 
-func (r *summaryRecorder) SearchTraceSummaries(f repository.SpanFilter, _ int) ([]repository.TraceSummaryRow, error) {
+func (r *summaryRecorder) SearchTraceSummaries(_ context.Context, f repository.SpanFilter, _ int) ([]repository.TraceSummaryRow, error) {
 	r.filters = append(r.filters, f)
 	if r.cancel != nil {
 		r.cancel()
