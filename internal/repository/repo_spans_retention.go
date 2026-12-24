@@ -114,10 +114,15 @@ func (r *Repository) DeleteSpansOlderThan(ctx context.Context, cutoff time.Time)
 	})
 }
 
-func (r *Repository) CountSpansOlderThan(cutoff time.Time) (int64, error) {
-	ctx, cancel := r.queryContext()
+// CountSpansOlderThan counts the spans ingested at or before cutoff, stopping at
+// limit. The count holds a WAL snapshot while it runs, so it is bounded: over
+// ten million rows on production's disk it ran into the query timeout after
+// minutes in which the log could not be truncated.
+func (r *Repository) CountSpansOlderThan(ctx context.Context, cutoff time.Time, limit int64) (int64, error) {
+	ctx, cancel := r.readContext(ctx)
 	defer cancel()
 	var n int64
-	err := r.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM spans WHERE ingested_at <= ?", cutoff).Scan(&n)
+	err := r.db.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM (SELECT 1 FROM spans WHERE ingested_at <= ? LIMIT ?)", cutoff, limit).Scan(&n)
 	return n, err
 }

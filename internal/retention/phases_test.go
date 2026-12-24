@@ -141,7 +141,7 @@ func TestShutdownMidCycleIsNoError(t *testing.T) {
 			t.Errorf("%s started after the cancel", name)
 		}
 	}
-	left, err := repo.CountSpansOlderThan(time.Now().Add(-time.Hour))
+	left, err := repo.CountSpansOlderThan(t.Context(), time.Now().Add(-time.Hour), 10)
 	if err != nil {
 		t.Fatalf("CountSpansOlderThan: %v", err)
 	}

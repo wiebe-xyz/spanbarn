@@ -63,7 +63,7 @@ func TestRetentionReadsLeaveTheWritersFree(t *testing.T) {
 			}
 			return err
 		}},
-		{"CountSpansOlderThan", func() error { _, err := rr.CountSpansOlderThan(cutoff); return err }},
+		{"CountSpansOlderThan", func() error { _, err := rr.CountSpansOlderThan(ctx, cutoff, 10); return err }},
 		{"GetSpansForAggregation", func() error { _, err := rr.GetSpansForAggregation(cutoff, 10); return err }},
 		{"ListProjectIDs", func() error { _, err := rr.ListProjectIDs(); return err }},
 		{"MetricRollupWatermark", func() error { _, _, err := rr.MetricRollupWatermark(ctx, 300); return err }},

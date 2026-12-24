@@ -23,7 +23,7 @@ type Repository interface {
 
 // SpanLifecycleRepo holds the span, trace summary, error sample and aggregate deletes of one cycle, the structure backfill and the aggregation read.
 type SpanLifecycleRepo interface {
-	CountSpansOlderThan(cutoff time.Time) (int64, error)
+	CountSpansOlderThan(ctx context.Context, cutoff time.Time, limit int64) (int64, error)
 	GetSpansForAggregation(cutoff time.Time, limit int) ([]repository.Span, error)
 	DeleteSpansByMaxIDRefreshing(ctx context.Context, maxID int64) (int64, error)
 	BackfillTraceStructure(ctx context.Context, max int64) (int64, bool, error)
