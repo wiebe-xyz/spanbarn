@@ -25,6 +25,9 @@ const (
 	// largeBacklogWarn is the span count above which we emit a warning so
 	// operators know the table has grown unexpectedly large.
 	largeBacklogWarn = 1_000_000
+	// backlogCountBudget is how long the count behind that warning may run. It
+	// blocks the WAL truncate while it does, and only a log line depends on it.
+	backlogCountBudget = 10 * time.Second
 	// maxPromptRowsPerCycle caps the prompt records one cycle deletes. The rows
 	// are several KB each, and the first cycle after this window was introduced
 	// faces weeks of backlog; draining that in one call would hold the cycle open
@@ -197,7 +200,7 @@ func (w *RetentionWorker) RunOnce(ctx context.Context) error {
 
 	w.reportRollupStalls(ctx, now)
 
-	w.warnOnLargeBacklog(c.cut.interesting)
+	w.warnOnLargeBacklog(ctx, c.cut.interesting)
 	err := ctx.Err()
 	if err == nil {
 		err = w.runPhases(ctx, c)
@@ -217,9 +220,11 @@ func (w *RetentionWorker) RunOnce(ctx context.Context) error {
 }
 
 // warnOnLargeBacklog counts spans pending deletion and warns if the backlog is
-// unexpectedly large.
-func (w *RetentionWorker) warnOnLargeBacklog(cutoff time.Time) {
-	pending, err := w.phases.spans.CountSpansOlderThan(cutoff)
+// unexpectedly large. The count stops just past largeBacklogWarn.
+func (w *RetentionWorker) warnOnLargeBacklog(ctx context.Context, cutoff time.Time) {
+	ctx, cancel := context.WithTimeout(ctx, backlogCountBudget)
+	defer cancel()
+	pending, err := w.phases.spans.CountSpansOlderThan(ctx, cutoff, largeBacklogWarn+1)
 	if err != nil {
 		w.logger.Warn("retention: count pending spans failed", "error", err)
 		return
