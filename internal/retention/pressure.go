@@ -2,6 +2,8 @@ package retention
 
 import (
 	"context"
+
+	"github.com/wiebe-xyz/spanbarn/internal/repository/engine"
 )
 
 // Tier is how much disk pressure the database is under. Retention windows are
