@@ -49,6 +49,7 @@ type StagingFlusherConfig struct {
 	// the flush waits for a checkpoint to truncate them. Nil disables the gate.
 	WALBytes        func(ctx context.Context) (int64, bool)
 	PauseAtWALBytes int64         // default DefaultPauseAtWALBytes
+	MaxWALPause     time.Duration // default DefaultMaxWALPause
 	DropAtDiskUsed  float64       // volume fraction at which rows past MaxAge are dropped (default 0.90)
 	BatchTraces     int           // max ready traces processed per flush transaction
 	SlowThresholdUs int64         // classification: spans slower than this make a trace interesting
@@ -69,14 +70,15 @@ type StagingFlusher struct {
 	cfg          StagingFlusherConfig
 	logger       *slog.Logger
 
-	flushedRows  atomic.Int64 // staged rows moved out of staging, cumulative
-	storedRows   atomic.Int64 // of those, spans stored in the indexed table
-	lastRate     time.Time    // when the flush rate was last logged
-	lastFlushed  int64
-	lastStored   int64
-	oldestAgeSec atomic.Int64 // age of the oldest staged row at the last GC pass
-	lastBacklog  time.Time    // when the backlog alert last logged
-	lastWALPause time.Time    // when the WAL pause last logged
+	flushedRows    atomic.Int64 // staged rows moved out of staging, cumulative
+	storedRows     atomic.Int64 // of those, spans stored in the indexed table
+	lastRate       time.Time    // when the flush rate was last logged
+	lastFlushed    int64
+	lastStored     int64
+	oldestAgeSec   atomic.Int64 // age of the oldest staged row at the last GC pass
+	lastBacklog    time.Time    // when the backlog alert last logged
+	lastWALPause   time.Time    // when the WAL pause last logged
+	walPausedSince time.Time    // when the log first read over the limit, zero under it
 }
 
 // NewStagingFlusher creates a flusher. reader MUST be the read-only connection so
@@ -103,6 +105,9 @@ func NewStagingFlusher(reader StagingReader, repo StagingRepository, cfg Staging
 	}
 	if cfg.PauseAtWALBytes <= 0 {
 		cfg.PauseAtWALBytes = DefaultPauseAtWALBytes
+	}
+	if cfg.MaxWALPause <= 0 {
+		cfg.MaxWALPause = DefaultMaxWALPause
 	}
 	if cfg.BatchTraces <= 0 {
 		cfg.BatchTraces = 200

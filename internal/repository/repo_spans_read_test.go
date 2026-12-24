@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"context"
 	"testing"
 	"time"
 )
@@ -60,7 +61,7 @@ func TestCountSpansOlderThanMatchesDelete(t *testing.T) {
 	if n != 2 {
 		t.Fatalf("counted %d spans, want 2", n)
 	}
-	deleted, err := repo.DeleteSpansOlderThan(cutoff)
+	deleted, err := repo.DeleteSpansOlderThan(context.Background(), cutoff)
 	if err != nil {
 		t.Fatal(err)
 	}

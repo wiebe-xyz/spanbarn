@@ -16,32 +16,49 @@ const DefaultPauseAtWALBytes = 1 << 30
 // walPauseLogEvery limits the pause message to one line per interval.
 const walPauseLogEvery = time.Minute
 
-// walPaused reports whether the flush must wait for a checkpoint. An unreadable
-// log size lets the flush run: the disk gate and the staging cap still apply.
-func (f *StagingFlusher) walPaused(ctx context.Context) bool {
+// DefaultMaxWALPause is the longest the flush waits for a checkpoint. A read
+// that stays open keeps the log from being truncated however long the flush
+// waits: on 2026-12-24 a row count after a restart did, and nothing new became
+// readable. Past this the flush runs walOverdueBatches a tick.
+const DefaultMaxWALPause = 10 * time.Minute
+
+// walOverdueBatches is one batch from each end of the backlog.
+const walOverdueBatches = 2
+
+// flushBatches is how many batches this tick may write: none while it waits for
+// a checkpoint, walOverdueBatches once it has waited past MaxWALPause. An
+// unreadable log size lets the flush run: the disk gate and the staging cap
+// still apply.
+func (f *StagingFlusher) flushBatches(ctx context.Context) int {
 	if f.cfg.WALBytes == nil || f.cfg.PauseAtWALBytes <= 0 {
-		return false
+		return maxFlushIterationsPerTick
 	}
 	size, ok := f.cfg.WALBytes(ctx)
 	if !ok || size < f.cfg.PauseAtWALBytes {
-		return false
+		f.walPausedSince = time.Time{}
+		return maxFlushIterationsPerTick
+	}
+	if f.walPausedSince.IsZero() {
+		f.walPausedSince = time.Now()
+	}
+	batches, msg := 0, "staging flush paused until a checkpoint truncates the write-ahead log"
+	if time.Since(f.walPausedSince) >= f.cfg.MaxWALPause {
+		batches, msg = walOverdueBatches, "staging flush runs in small batches: the write-ahead log has not been truncated within the longest pause"
 	}
 	if time.Since(f.lastWALPause) >= walPauseLogEvery {
 		f.lastWALPause = time.Now()
-		f.logger.Warn("staging flush paused until a checkpoint truncates the write-ahead log",
-			"wal_bytes", size, "pause_at_bytes", f.cfg.PauseAtWALBytes)
+		f.logger.Warn(msg, "wal_bytes", size, "pause_at_bytes", f.cfg.PauseAtWALBytes,
+			"paused_s", int(time.Since(f.walPausedSince).Seconds()))
 	}
-	return true
+	return batches
 }
 
 // flushTick processes ready traces, capped per tick so the flush yields the
 // single connection back to staging inserts. It reports false when the context
 // ended and the loop must stop.
 func (f *StagingFlusher) flushTick(ctx context.Context) bool {
-	if f.walPaused(ctx) {
-		return true
-	}
-	for i := 0; i < maxFlushIterationsPerTick; i++ {
+	batches := f.flushBatches(ctx)
+	for i := 0; i < batches; i++ {
 		// Every second batch starts from the newest rows, so fresh traces stay
 		// readable while the flush works through a backlog (#780).
 		newest := i%2 == 1

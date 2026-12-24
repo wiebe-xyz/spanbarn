@@ -331,7 +331,7 @@ func TestDeleteSpansOlderThan(t *testing.T) {
 	})
 
 	// Delete with future cutoff should remove everything.
-	n, err := repo.DeleteSpansOlderThan(time.Now().Add(time.Hour))
+	n, err := repo.DeleteSpansOlderThan(context.Background(), time.Now().Add(time.Hour))
 	if err != nil {
 		t.Fatalf("DeleteSpansOlderThan: %v", err)
 	}

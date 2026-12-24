@@ -20,6 +20,9 @@ const spanDeleteChunk = 250
 // the label the single DELETE had.
 var spanDeleteLabel = "DeleteSpansByMaxID:" + engine.FamilySpans.String()
 
+// spanEvictLabel names the write job of each DeleteSpansOlderThan chunk.
+var spanEvictLabel = "DeleteSpansOlderThan:" + engine.FamilySpans.String()
+
 // DeleteSpansByMaxID deletes every span with id <= maxID, the oldest
 // spanDeleteChunk at a time, each chunk in its own write job so other writes
 // run between them. Ids only grow, so no span with id <= maxID arrives while
@@ -65,8 +68,31 @@ func deleteInChunks(size int64, chunk func() (int64, error)) (int64, error) {
 	}
 }
 
-func (r *Repository) DeleteSpansOlderThan(cutoff time.Time) (int64, error) {
-	return r.execLowAffecting(engine.FamilySpans, "DELETE FROM spans WHERE ingested_at < ?", cutoff)
+// DeleteSpansOlderThan deletes the spans ingested before cutoff, oldest first
+// and spanDeleteChunk at a time like DeleteSpansByMaxID. One DELETE of
+// everything older than a cutoff held the spans writer for as long as it ran,
+// and nothing else was written. A cancelled ctx ends it between chunks with the
+// rows deleted so far.
+func (r *Repository) DeleteSpansOlderThan(ctx context.Context, cutoff time.Time) (int64, error) {
+	return deleteInChunks(spanDeleteChunk, func() (int64, error) {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		started := time.Now()
+		n, err := r.submitRows(engine.FamilySpans, writescheduler.Low, spanEvictLabel, func(db *sql.DB) (int64, error) {
+			res, e := db.Exec(`DELETE FROM spans WHERE id IN
+				(SELECT id FROM spans WHERE ingested_at < ? ORDER BY ingested_at LIMIT ?)`, cutoff, spanDeleteChunk)
+			if e != nil {
+				return 0, e
+			}
+			n, _ := res.RowsAffected()
+			return n, nil
+		})
+		if err != nil || n < spanDeleteChunk {
+			return n, err
+		}
+		return n, r.yieldAfterBatch(ctx, time.Since(started))
+	})
 }
 
 func (r *Repository) CountSpansOlderThan(cutoff time.Time) (int64, error) {

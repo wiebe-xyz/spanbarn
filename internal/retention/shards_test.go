@@ -17,7 +17,10 @@ type shardedRepo struct {
 	shards  []int64
 	pending int64
 	retired int
+	space   engine.Space
 }
+
+func (r *shardedRepo) DBSpace(context.Context, string) (engine.Space, error) { return r.space, nil }
 
 func (r *shardedRepo) RetireOldestShard(context.Context, time.Time, time.Time) (int64, bool, error) {
 	if len(r.shards) == 0 {
@@ -50,8 +53,8 @@ func TestReclaimRetiresOldestShardsBeforeEvictingSpans(t *testing.T) {
 	insertTestSpans(t, repo.Repository, 3, "ok", 500, time.Now().UTC().Add(-2*time.Hour))
 
 	// 95% used of 1000 bytes: three 100-byte shards bring it to 65%.
-	space := engine.Space{PageSize: 4096, VolumeBytes: 1000, VolumeFreeBytes: 50}
-	used, pending := worker.retireShardsForReclaim(context.Background(), worker.cfg, space, 0.70)
+	repo.space = engine.Space{PageSize: 4096, VolumeBytes: 1000, VolumeFreeBytes: 50}
+	used, pending := worker.retireShardsForReclaim(context.Background(), worker.cfg, 0.70)
 	if repo.retired != 3 || pending != 300 {
 		t.Fatalf("retired %d shards with %d pending bytes, want 3 and 300", repo.retired, pending)
 	}
@@ -79,12 +82,73 @@ func TestReclaimCountsRetiringShardsAsFree(t *testing.T) {
 	worker, repo := newShardedWorker(t, cfg, []int64{100, 100})
 	repo.pending = 300
 
-	space := engine.Space{PageSize: 4096, VolumeBytes: 1000, VolumeFreeBytes: 50}
-	used, _ := worker.retireShardsForReclaim(context.Background(), worker.cfg, space, 0.70)
+	repo.space = engine.Space{PageSize: 4096, VolumeBytes: 1000, VolumeFreeBytes: 50}
+	used, _ := worker.retireShardsForReclaim(context.Background(), worker.cfg, 0.70)
 	if repo.retired != 0 {
 		t.Fatalf("retired %d more shards while 300 bytes were already on their way out", repo.retired)
 	}
 	if used > 0.70 {
 		t.Fatalf("projected usage %.3f, want at most the target", used)
+	}
+}
+
+// A volume grown while a pass waited reads as having room, and the pass must
+// then retire nothing and evict nothing (2026-12-24).
+func TestReclaimReadsTheVolumeAgainBeforeDeleting(t *testing.T) {
+	cfg := Config{
+		InterestingRetentionHours: 48, ErrorLogRetentionDays: 30, TargetFraction: 0.70,
+		Watermarks: Watermarks{Elevated: 0.75, Critical: 0.90},
+	}
+	worker, repo := newShardedWorker(t, cfg, []int64{100, 100})
+	if _, err := repo.CreateProject("test", "Test"); err != nil {
+		t.Fatal(err)
+	}
+	insertTestSpans(t, repo.Repository, 3, "ok", 500, time.Now().UTC().Add(-40*time.Hour))
+	repo.space = engine.Space{PageSize: 4096, VolumeBytes: 1000, VolumeFreeBytes: 720}
+
+	if err := worker.reclaimToTarget(context.Background(), worker.cfg); err != nil {
+		t.Fatal(err)
+	}
+	cut := time.Now().UTC().Add(-time.Hour)
+	res, err := worker.evictUntilUnderTarget(context.Background(), worker.cfg, repo, 0.99, 0.70, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if repo.retired != 0 || res.evicted != 0 {
+		t.Fatalf("retired %d shards and evicted %d rows on a volume with room", repo.retired, res.evicted)
+	}
+	var spans int
+	if err := repo.DB().QueryRow(`SELECT count(*) FROM spans WHERE ingested_at < ?`, cut).Scan(&spans); err != nil {
+		t.Fatal(err)
+	}
+	if spans != 3 {
+		t.Fatalf("%d spans left, want 3", spans)
+	}
+}
+
+// A pass ends when its budget runs out, without failing, and keeps the rest for
+// the next cycle.
+func TestReclaimPassEndsAtItsBudget(t *testing.T) {
+	cfg := Config{
+		InterestingRetentionHours: 48, ErrorLogRetentionDays: 30, TargetFraction: 0.70,
+		Watermarks: Watermarks{Elevated: 0.75, Critical: 0.90},
+	}
+	worker, repo := newShardedWorker(t, cfg, nil)
+	worker.passBudget = time.Nanosecond
+	if _, err := repo.CreateProject("test", "Test"); err != nil {
+		t.Fatal(err)
+	}
+	insertTestSpans(t, repo.Repository, 3, "ok", 500, time.Now().UTC().Add(-40*time.Hour))
+	repo.space = engine.Space{PageSize: 4096, VolumeBytes: 1000, VolumeFreeBytes: 10}
+
+	if err := worker.reclaimToTarget(context.Background(), worker.cfg); err != nil {
+		t.Fatalf("a spent budget is not a failure: %v", err)
+	}
+	var spans int
+	if err := repo.DB().QueryRow(`SELECT count(*) FROM spans`).Scan(&spans); err != nil {
+		t.Fatal(err)
+	}
+	if spans != 3 {
+		t.Fatalf("%d spans left, want 3: the pass had no time to delete", spans)
 	}
 }

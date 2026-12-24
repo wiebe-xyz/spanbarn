@@ -109,8 +109,13 @@ func (r *Repository) GetDBCounts() (*DBCounts, error) {
 		{"aggregates", &counts.AggregateCount},
 		{"error_samples", &counts.ErrorSampleCount},
 	}
+	// A count reads a whole index, and while it runs the spans write-ahead log
+	// cannot be truncated, which pauses the staging flush. The query timeout
+	// bounds that.
+	ctx, cancel := r.queryContext()
+	defer cancel()
 	for _, c := range tables {
-		if err := r.db.QueryRow(fmt.Sprintf("SELECT count(*) FROM %s", c.table)).Scan(c.dest); err != nil {
+		if err := r.db.QueryRowContext(ctx, fmt.Sprintf("SELECT count(*) FROM %s", c.table)).Scan(c.dest); err != nil {
 			return nil, fmt.Errorf("count %s: %w", c.table, err)
 		}
 	}

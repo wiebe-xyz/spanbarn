@@ -29,7 +29,7 @@ func TestQueryErrorTraceGroupsMatchesChildErrors(t *testing.T) {
 	if err := repo.InsertErrorSamples([]Span{moved}); err != nil {
 		t.Fatalf("insert error sample: %v", err)
 	}
-	if _, err := repo.DeleteSpansOlderThan(now.Add(time.Hour)); err != nil {
+	if _, err := repo.DeleteSpansOlderThan(context.Background(), now.Add(time.Hour)); err != nil {
 		t.Fatalf("delete spans: %v", err)
 	}
 	if err := repo.InsertSpans([]Span{

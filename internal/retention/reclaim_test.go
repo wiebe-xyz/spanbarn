@@ -119,11 +119,7 @@ func TestReclaimReleasesAndRestoresBallast(t *testing.T) {
 		t.Fatal("ballast not present before reclaim")
 	}
 
-	space, err := worker.phases.space.DBSpace(context.Background(), worker.cfg.DBPath)
-	if err != nil {
-		t.Fatalf("DBSpace: %v", err)
-	}
-	if err := worker.reclaimToTarget(context.Background(), worker.cfg, space); err != nil {
+	if err := worker.reclaimToTarget(context.Background(), worker.cfg); err != nil {
 		t.Fatalf("reclaimToTarget: %v", err)
 	}
 
@@ -178,7 +174,9 @@ func (c *cutoffRecorder) DeleteTraceSummariesOlderThan(_ context.Context, cutoff
 	return 0, nil
 }
 
-func (c *cutoffRecorder) DeleteSpansOlderThan(time.Time) (int64, error) { return 0, nil }
+func (c *cutoffRecorder) DeleteSpansOlderThan(context.Context, time.Time) (int64, error) {
+	return 0, nil
+}
 
 func (c *cutoffRecorder) DeleteMetricsOlderThan(context.Context, time.Time) (int64, error) {
 	return 0, nil
@@ -203,7 +201,8 @@ func TestReclaimKeepsEachErrorWindowOnItsOwnTable(t *testing.T) {
 	worker.phases.signals = rec
 
 	raw := time.Now().UTC().Add(-15 * time.Minute)
-	if _, err := worker.evictOlderThan(context.Background(), worker.cfg, raw); err != nil {
+	always := func() (bool, error) { return true, nil }
+	if _, err := worker.evictOlderThan(context.Background(), worker.cfg, raw, always); err != nil {
 		t.Fatalf("evictOlderThan: %v", err)
 	}
 

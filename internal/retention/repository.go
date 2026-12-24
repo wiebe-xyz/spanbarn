@@ -27,7 +27,7 @@ type SpanLifecycleRepo interface {
 	GetSpansForAggregation(cutoff time.Time, limit int) ([]repository.Span, error)
 	DeleteSpansByMaxIDRefreshing(ctx context.Context, maxID int64) (int64, error)
 	BackfillTraceStructure(ctx context.Context, max int64) (int64, bool, error)
-	DeleteSpansOlderThan(cutoff time.Time) (int64, error)
+	DeleteSpansOlderThan(ctx context.Context, cutoff time.Time) (int64, error)
 	DeleteExpiredBoringSpans(ctx context.Context, now time.Time) (int64, error)
 	DeleteExpiredTraceSummaries(ctx context.Context, now time.Time) (int64, error)
 	DeleteTraceSummariesOlderThan(ctx context.Context, interestingCutoff, errorCutoff time.Time) (int64, error)
