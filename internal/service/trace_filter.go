@@ -58,9 +58,18 @@ type TraceSearchFilter struct {
 	// from the context's environment scope.
 	Environment string
 	// Expr keeps traces holding a span that matches the filter model. Needs From.
-	Expr   *filter.Expr
-	From   time.Time
-	To     time.Time
-	Limit  int
-	Offset int
+	Expr *filter.Expr
+	// AttrKey and AttrValue find the traces holding that value of an indexed
+	// span attribute, oldest first (#779). The key must be on the project's
+	// allow-list.
+	AttrKey   string
+	AttrValue string
+	From      time.Time
+	To        time.Time
+	Limit     int
+	Offset    int
 }
+
+// ErrAttrNotIndexed is returned when a trace search names an attribute that is
+// not on the project's index allow-list. The API maps it to a 400.
+var ErrAttrNotIndexed = repository.ErrAttrNotIndexed

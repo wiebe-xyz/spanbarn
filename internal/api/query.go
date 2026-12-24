@@ -198,6 +198,8 @@ func (h *queryHandlers) handleTraces(w http.ResponseWriter, r *http.Request) {
 		To:                scope.To,
 		Limit:             limit,
 		Offset:            parseIntParam(r, "offset", 0),
+		AttrKey:           r.URL.Query().Get("attr_key"),
+		AttrValue:         r.URL.Query().Get("attr_value"),
 	}
 
 	traces, err := h.svc.SearchTraces(ctx, filter)

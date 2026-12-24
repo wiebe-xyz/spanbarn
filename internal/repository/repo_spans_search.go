@@ -50,6 +50,10 @@ func (r *Repository) SearchTraceSummaries(f SpanFilter, minSpans int) ([]TraceSu
 	if err != nil {
 		return nil, err
 	}
+	where, args, err = r.attrIndexWhere(f, where, args)
+	if err != nil {
+		return nil, err
+	}
 
 	whereSQL := ""
 	if len(where) > 0 {
@@ -62,8 +66,8 @@ func (r *Repository) SearchTraceSummaries(f SpanFilter, minSpans int) ([]TraceSu
 	}
 	q := fmt.Sprintf(`SELECT %s
 		FROM trace_summaries%s
-		ORDER BY ingested_at DESC
-		LIMIT %d OFFSET %d`, traceSummaryColumns, whereSQL, limit, f.Offset)
+		ORDER BY %s
+		LIMIT %d OFFSET %d`, traceSummaryColumns, whereSQL, summaryOrder(f), limit, f.Offset)
 	if f.SortErrorsFirst {
 		q = errorsFirstSummaryQuery(whereSQL, limit, f.Offset)
 		args = append(args, args...)
@@ -279,4 +283,13 @@ func (r *Repository) scanSpans(query string, args ...any) ([]Span, error) {
 		out = append(out, s)
 	}
 	return out, rows.Err()
+}
+
+// summaryOrder is newest first, or oldest first for an attribute search: the
+// traces of one visit read in the order they happened.
+func summaryOrder(f SpanFilter) string {
+	if f.AttrKey != "" {
+		return "start_time_us, trace_id"
+	}
+	return "ingested_at DESC"
 }

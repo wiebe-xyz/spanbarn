@@ -130,6 +130,7 @@ func loadTraceBuffer() TraceBufferConfig {
 		MinPerHour:           getenvIntAllowZero("SPANBARN_TRACE_BUFFER_MIN_TRACES_PER_HOUR", 1),
 		StagingEnabled:       getenvBool("SPANBARN_SPAN_STAGING_ENABLED", false),
 		StagingMaxAgeSeconds: getenvInt("SPANBARN_STAGING_MAX_AGE_SECONDS", 900),
+		SpanAttrIndex:        os.Getenv("SPANBARN_SPAN_ATTR_INDEX"),
 	}
 }
 

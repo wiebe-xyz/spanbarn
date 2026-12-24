@@ -152,6 +152,9 @@ func (r *Repository) CommitStagingFlush(ctx context.Context, traceIDs []string, 
 		if err := insertStagedSpansTx(ctx, tx, interesting); err != nil {
 			return n, err
 		}
+		if err := r.insertAttrIndexTx(ctx, tx, interesting); err != nil {
+			return n, err
+		}
 		// Roll up the persisted spans into trace_summaries in the same tx so the
 		// trace list has a pre-grouped, indexed row instead of scanning spans.
 		if sums := buildTraceSummaries(interesting, time.Now().UTC()); len(sums) > 0 {
@@ -200,6 +203,9 @@ func (r *Repository) CommitStagingTracePart(ctx context.Context, key TraceKey, s
 		defer tx.Rollback()
 
 		if err := insertStagedSpansTx(ctx, tx, interesting); err != nil {
+			return n, err
+		}
+		if err := r.insertAttrIndexTx(ctx, tx, interesting); err != nil {
 			return n, err
 		}
 		if err := upsertTraceSummaryRowsTx(ctx, tx, buildTraceSummaries(interesting, time.Now().UTC())); err != nil {

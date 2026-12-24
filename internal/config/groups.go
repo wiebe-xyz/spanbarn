@@ -169,6 +169,10 @@ type TraceBufferConfig struct {
 	// StagingMaxAgeSeconds is the hard backstop: spans_staging rows older than
 	// this are dropped unconditionally so the table cannot grow without bound.
 	StagingMaxAgeSeconds int // SPANBARN_STAGING_MAX_AGE_SECONDS (default 900)
+	// SpanAttrIndex is the per-project allow-list of span attribute keys the
+	// flush indexes for search (#779): "slug=key|key,slug=key", at most 3 keys
+	// a project. Empty indexes nothing.
+	SpanAttrIndex string // SPANBARN_SPAN_ATTR_INDEX
 }
 
 // SQLiteConfig groups the page cache and mmap sizes of the SQLite connections.

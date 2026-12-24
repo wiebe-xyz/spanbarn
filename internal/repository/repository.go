@@ -73,7 +73,10 @@ const DefaultQueryTimeout = 30 * time.Second
 type Repository struct {
 	// db serves reads and sees every table: in a split layout it attaches the
 	// other families' files read-only.
-	db           *sql.DB
+	db *sql.DB
+	// attrKeys is the per-project allow-list of attribute keys the flush
+	// indexes (#779); nil indexes nothing.
+	attrKeys     *attrKeyStore
 	queryTimeout time.Duration
 	readOnly     bool
 	// writers and schedulers are per family. A nil writer means db; a nil
@@ -111,7 +114,7 @@ const retentionDeleteBatch = 1000
 // NewRepository creates a Repository backed by the given database connection.
 func NewRepository(db *sql.DB) *Repository {
 	return &Repository{
-		db: db, queryTimeout: DefaultQueryTimeout,
+		db: db, queryTimeout: DefaultQueryTimeout, attrKeys: &attrKeyStore{},
 		logTrim: newLogTrimCursors(), errorSampleTrim: newLogTrimCursors(),
 		traceSummaryTrim: newLogTrimCursors(), traceSummaryErrorTrim: newLogTrimCursors(),
 	}
@@ -121,7 +124,7 @@ func NewRepository(db *sql.DB) *Repository {
 // Write operations will fail at the SQLite level; this flag lets callers skip
 // registering write-only endpoints on pods that open read-only connections.
 func NewReadOnlyRepository(db *sql.DB) *Repository {
-	return &Repository{db: db, queryTimeout: DefaultQueryTimeout, readOnly: true}
+	return &Repository{db: db, queryTimeout: DefaultQueryTimeout, readOnly: true, attrKeys: &attrKeyStore{}}
 }
 
 // ReadOnly reports whether this repository was opened against a read-only DB.
