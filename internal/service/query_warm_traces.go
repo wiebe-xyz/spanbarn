@@ -26,7 +26,7 @@ func (s *QueryService) WarmTraceLists(ctx context.Context, projectIDs []int64, n
 	var first error
 	warmed := 0
 	for _, id := range append([]int64{0}, projectIDs...) {
-		if err := ctx.Err(); err != nil {
+		if err := s.AwaitWarmRoom(ctx); err != nil {
 			return warmed, err
 		}
 		_, err := s.SearchTraces(ctx, TraceSearchFilter{
