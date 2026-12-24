@@ -57,9 +57,11 @@ spec:
           # against 0.08 s for repeats. The limit goes to 5Gi so the kernel can
           # keep the newest shards cached; the request stays 3Gi, so scheduling
           # is unchanged. layer7 had ~5 GB available memory when this was set.
+          # 2026-12-24: the request is 1000m, because CI pods on ssd2 request
+          # 1000m each and take the CPU from a pod that asks for less.
           resources:
             requests:
-              cpu: 250m
+              cpu: 1000m
               memory: 2Gi
             limits:
               cpu: "2"

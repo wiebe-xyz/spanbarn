@@ -276,6 +276,7 @@ func NewTraceBufferWithRules(ttl time.Duration, maxSpans int, rules RescueRules,
 // traces that may not be evicted — that is, error traces — and the span itself
 // is not part of one.
 func (tb *TraceBuffer) Add(rec model.SpanRecord) {
+	tb.readSettings(rec)
 	tb.mu.Lock()
 	defer tb.mu.Unlock()
 	tb.ledger.Add(spanledger.Accepted, rec.ProjectID, rec.StartTimeUs, rec.Attributes, 1)
@@ -324,6 +325,19 @@ func (tb *TraceBuffer) Add(rec model.SpanRecord) {
 			tr.rootOp = rec.Name
 			tb.relabel(tr)
 		}
+	}
+}
+
+// readSettings asks for every setting a later decision about this span's trace
+// needs, before Add takes the buffer lock. The lookups Add makes under the lock
+// (a new trace, its root, a rescue at the cap) then come from the cache and
+// never wait for the database, so a slow read holds up one request and leaves
+// the others running.
+func (tb *TraceBuffer) readSettings(rec model.SpanRecord) {
+	tb.ratio(rec.ProjectID, "")
+	if rec.ParentSpanID == "" {
+		tb.ratio(rec.ProjectID, rec.Name)
+		tb.slowThreshold(rec.ProjectID, rec.Name)
 	}
 }
 
