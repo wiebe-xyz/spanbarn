@@ -267,7 +267,7 @@ func TestCalculatedFieldInAttributeScanAndTraceSearch(t *testing.T) {
 		t.Fatalf("scanned %d spans, want 2", scan.Scanned)
 	}
 
-	rows, err := repo.SearchTraceSummaries(SpanFilter{
+	rows, err := repo.SearchTraceSummaries(t.Context(), SpanFilter{
 		ProjectID: 1, Expr: expr, From: time.Now().UTC().Add(-time.Hour),
 	}, 0)
 	if err != nil {

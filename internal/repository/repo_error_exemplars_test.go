@@ -117,7 +117,7 @@ func TestErrorExemplarOutlivesErrorCutoff(t *testing.T) {
 	if got := sampleTraces(t, repo); !equalStrings(got, []string{"E1"}) {
 		t.Fatalf("samples after error cutoff = %v, want [E1]", got)
 	}
-	summaries, err := repo.SearchTraceSummaries(SpanFilter{ProjectID: 1}, 0)
+	summaries, err := repo.SearchTraceSummaries(t.Context(), SpanFilter{ProjectID: 1}, 0)
 	if err != nil {
 		t.Fatalf("search summaries: %v", err)
 	}
@@ -142,7 +142,7 @@ func TestErrorExemplarOutlivesErrorCutoff(t *testing.T) {
 	if got := sampleTraces(t, repo); len(got) != 0 {
 		t.Fatalf("samples after prune = %v, want none", got)
 	}
-	if summaries, _ := repo.SearchTraceSummaries(SpanFilter{ProjectID: 1}, 0); len(summaries) != 0 {
+	if summaries, _ := repo.SearchTraceSummaries(t.Context(), SpanFilter{ProjectID: 1}, 0); len(summaries) != 0 {
 		t.Fatalf("summaries after prune = %+v, want none", summaries)
 	}
 }

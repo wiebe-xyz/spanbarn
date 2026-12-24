@@ -12,7 +12,7 @@ import (
 
 func summaryRow(t *testing.T, repo *Repository, trace string) (hasRoot *bool, orphans, spans int, rootName string) {
 	t.Helper()
-	rows, err := repo.SearchTraceSummaries(SpanFilter{ProjectID: 1}, 0)
+	rows, err := repo.SearchTraceSummaries(t.Context(), SpanFilter{ProjectID: 1}, 0)
 	if err != nil {
 		t.Fatalf("search: %v", err)
 	}
@@ -50,15 +50,15 @@ func TestTraceStructureSetAtIngest(t *testing.T) {
 		t.Errorf("orphan trace: hasRoot=%v orphans=%d spans=%d root=%q", hr, orphans, n, name)
 	}
 
-	rootless, err := repo.SearchTraceSummaries(SpanFilter{ProjectID: 1, HasRoot: boolPtr(false)}, 0)
+	rootless, err := repo.SearchTraceSummaries(t.Context(), SpanFilter{ProjectID: 1, HasRoot: boolPtr(false)}, 0)
 	if err != nil || len(rootless) != 1 || rootless[0].TraceID != "orph" {
 		t.Fatalf("has_root=false filter: %v %+v", err, rootless)
 	}
-	withRoot, _ := repo.SearchTraceSummaries(SpanFilter{ProjectID: 1, HasRoot: boolPtr(true)}, 0)
+	withRoot, _ := repo.SearchTraceSummaries(t.Context(), SpanFilter{ProjectID: 1, HasRoot: boolPtr(true)}, 0)
 	if len(withRoot) != 1 || withRoot[0].TraceID != "ok" {
 		t.Fatalf("has_root=true filter: %+v", withRoot)
 	}
-	orphaned, _ := repo.SearchTraceSummaries(SpanFilter{ProjectID: 1, HasOrphans: true}, 0)
+	orphaned, _ := repo.SearchTraceSummaries(t.Context(), SpanFilter{ProjectID: 1, HasOrphans: true}, 0)
 	if len(orphaned) != 1 || orphaned[0].TraceID != "orph" {
 		t.Fatalf("orphans filter: %+v", orphaned)
 	}
@@ -108,7 +108,7 @@ func TestBackfillTraceStructure(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, _ := repo.SearchTraceSummaries(SpanFilter{ProjectID: 1, HasRoot: boolPtr(false)}, 0)
+	got, _ := repo.SearchTraceSummaries(t.Context(), SpanFilter{ProjectID: 1, HasRoot: boolPtr(false)}, 0)
 	if len(got) != 0 {
 		t.Fatalf("unfilled rows must not match has_root=false: %+v", got)
 	}

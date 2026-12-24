@@ -109,7 +109,7 @@ func TestFilterRequiresTimeRange(t *testing.T) {
 	if _, err := repo.QuerySpans(SpanFilter{ProjectID: 1, Expr: expr}); !errors.Is(err, filter.ErrInvalid) {
 		t.Fatalf("QuerySpans err = %v, want ErrInvalid", err)
 	}
-	if _, err := repo.SearchTraceSummaries(SpanFilter{ProjectID: 1, Expr: expr}, 0); !errors.Is(err, filter.ErrInvalid) {
+	if _, err := repo.SearchTraceSummaries(t.Context(), SpanFilter{ProjectID: 1, Expr: expr}, 0); !errors.Is(err, filter.ErrInvalid) {
 		t.Fatalf("SearchTraceSummaries err = %v, want ErrInvalid", err)
 	}
 }
@@ -121,7 +121,7 @@ func TestSearchTraceSummariesFilterModel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rows, err := repo.SearchTraceSummaries(SpanFilter{
+	rows, err := repo.SearchTraceSummaries(t.Context(), SpanFilter{
 		ProjectID: 1, Expr: expr, From: time.Now().UTC().Add(-time.Hour), Limit: 50,
 	}, 0)
 	if err != nil {

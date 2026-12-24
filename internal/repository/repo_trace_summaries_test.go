@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 )
@@ -33,7 +34,7 @@ func TestTraceSummariesUpsertAndSearch(t *testing.T) {
 		t.Fatalf("insert B: %v", err)
 	}
 
-	rows, err := repo.SearchTraceSummaries(SpanFilter{ProjectID: 1}, 0)
+	rows, err := repo.SearchTraceSummaries(t.Context(), SpanFilter{ProjectID: 1}, 0)
 	if err != nil {
 		t.Fatalf("search: %v", err)
 	}
@@ -76,7 +77,7 @@ func TestTraceSummariesAccumulate(t *testing.T) {
 		t.Fatalf("insert child: %v", err)
 	}
 
-	rows, err := repo.SearchTraceSummaries(SpanFilter{ProjectID: 1}, 0)
+	rows, err := repo.SearchTraceSummaries(t.Context(), SpanFilter{ProjectID: 1}, 0)
 	if err != nil {
 		t.Fatalf("search: %v", err)
 	}
@@ -116,7 +117,7 @@ func TestTraceSummariesViaStagingFlush(t *testing.T) {
 		t.Fatalf("commit staging flush: %v", err)
 	}
 
-	rows, err := repo.SearchTraceSummaries(SpanFilter{ProjectID: 1}, 0)
+	rows, err := repo.SearchTraceSummaries(t.Context(), SpanFilter{ProjectID: 1}, 0)
 	if err != nil {
 		t.Fatalf("search: %v", err)
 	}
@@ -156,11 +157,29 @@ func TestTraceSummariesRetention(t *testing.T) {
 		t.Fatalf("delete older: %v", err)
 	}
 
-	rows, err := repo.SearchTraceSummaries(SpanFilter{ProjectID: 1}, 0)
+	rows, err := repo.SearchTraceSummaries(t.Context(), SpanFilter{ProjectID: 1}, 0)
 	if err != nil {
 		t.Fatalf("search: %v", err)
 	}
 	if len(rows) != 1 || rows[0].TraceID != "B" {
 		t.Fatalf("want only B to survive retention, got %+v", rows)
+	}
+}
+
+// A search whose client has left must end at once and release its read.
+func TestSearchTraceSummariesStopsWithItsContext(t *testing.T) {
+	repo := setupTestDB(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := repo.SearchTraceSummaries(ctx, SpanFilter{ProjectID: 1}, 0); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+}
+
+func TestNewestSummaryIngestedAtIsZeroWithoutTraces(t *testing.T) {
+	repo := setupTestDB(t)
+	at, err := repo.NewestSummaryIngestedAt(t.Context())
+	if err != nil || !at.IsZero() {
+		t.Fatalf("newest = %v, %v; want zero and no error", at, err)
 	}
 }

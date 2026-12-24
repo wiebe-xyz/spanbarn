@@ -17,7 +17,7 @@ import (
 // implementation fetched up to filter.Limit*5 raw spans and grouped them in
 // Go, which dominated /traces page latency on busy projects.
 func (s *QueryService) SearchTraces(ctx context.Context, filter TraceSearchFilter) ([]TraceSummary, error) {
-	_, span := tracer.Start(ctx, "query.search_traces")
+	ctx, span := tracer.Start(ctx, "query.search_traces")
 	span.SetAttributes(
 		attribute.String("service", filter.Service),
 		attribute.String("operation", filter.Operation),
@@ -42,7 +42,7 @@ func (s *QueryService) SearchTraces(ctx context.Context, filter TraceSearchFilte
 	sf.Limit = limit
 	sf.Offset = filter.Offset
 
-	rows, err := s.traces.SearchTraceSummaries(sf, filter.MinSpans)
+	rows, err := s.traces.SearchTraceSummaries(ctx, sf, filter.MinSpans)
 	if err != nil {
 		return nil, err
 	}

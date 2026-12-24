@@ -50,7 +50,7 @@ func TestRunOncePerProjectHoursCap(t *testing.T) {
 	}
 
 	survives := func(projectID int64, trace string) bool {
-		rows, err := repo.SearchTraceSummaries(repository.SpanFilter{ProjectID: projectID}, 0)
+		rows, err := repo.SearchTraceSummaries(t.Context(), repository.SpanFilter{ProjectID: projectID}, 0)
 		if err != nil {
 			t.Fatalf("search: %v", err)
 		}
