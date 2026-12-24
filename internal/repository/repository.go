@@ -81,9 +81,11 @@ type Repository struct {
 	writers          [engine.NumFamilies]*sql.DB
 	schedulers       [engine.NumFamilies]*writescheduler.Scheduler
 	deleteBatchYield time.Duration
-	// spanExpiryJob and summaryExpiryJob size the boring expiry's delete jobs.
+	// spanExpiryJob and summaryExpiryJob size the boring expiry's delete jobs,
+	// spanAgedJob those of DeleteSpansByMaxID.
 	spanExpiryJob    *jobSize
 	summaryExpiryJob *jobSize
+	spanAgedJob      *jobSize
 	// shards, when set, takes the inserts of the families it shards.
 	shards *engine.ShardManager
 	// shardReaders, when set, serves the reads of every family with shards.
@@ -117,7 +119,7 @@ func NewRepository(db *sql.DB) *Repository {
 		db: db, queryTimeout: DefaultQueryTimeout,
 		logTrim: newLogTrimCursors(), errorSampleTrim: newLogTrimCursors(),
 		traceSummaryTrim: newLogTrimCursors(), traceSummaryErrorTrim: newLogTrimCursors(),
-		spanExpiryJob: &jobSize{}, summaryExpiryJob: &jobSize{},
+		spanExpiryJob: &jobSize{}, summaryExpiryJob: &jobSize{}, spanAgedJob: &jobSize{},
 	}
 }
 
