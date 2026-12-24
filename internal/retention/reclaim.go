@@ -2,6 +2,7 @@ package retention
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/wiebe-xyz/spanbarn/internal/repository/engine"
@@ -18,7 +19,33 @@ const (
 	// capacity problem no amount of deleting will fix — better to stop, stay
 	// loud, and let admission control shed instead.
 	reclaimFloorMinutes = 15
+	// reclaimPassBudget bounds one emergency pass. A pass that is still over
+	// target when it runs out ends, and the next cycle, pressuredInterval
+	// later, measures the volume again and carries on.
+	reclaimPassBudget = time.Minute
 )
+
+// volumeUsed reads the volume now and returns its used share, counting pending
+// bytes as free. Every destructive step of a pass asks again: a pass can wait
+// many minutes behind other writes, and on 2026-12-24 one carried on from a
+// reading taken before the volume was grown. An unmeasured volume reads 0, so
+// nothing is deleted on it.
+func (w *RetentionWorker) volumeUsed(ctx context.Context, cfg Config, reporter SpaceRepo, pending int64) (float64, error) {
+	space, err := reporter.DBSpace(ctx, cfg.DBPath)
+	if err != nil || space.VolumeBytes <= 0 {
+		return 0, err
+	}
+	return space.UsedFraction() - float64(pending)/float64(space.VolumeBytes), nil
+}
+
+// passDeadline is ctx bounded by the budget of one emergency pass.
+func (w *RetentionWorker) passDeadline(ctx context.Context) (context.Context, context.CancelFunc) {
+	budget := w.passBudget
+	if budget <= 0 {
+		budget = reclaimPassBudget
+	}
+	return context.WithTimeout(ctx, budget)
+}
 
 // needsReclaim reports whether usage is past the point where shortened windows
 // alone are enough and we must actively evict down to a target.
@@ -47,14 +74,26 @@ func (w *RetentionWorker) ballastFor(cfg Config) *engine.Ballast {
 // committing one is itself a write; handing back the reserve is a metadata
 // operation that succeeds regardless and buys exactly the room needed to dig
 // out. The ballast is restored once we are back under target.
-func (w *RetentionWorker) reclaimToTarget(ctx context.Context, cfg Config, space engine.Space) error {
+func (w *RetentionWorker) reclaimToTarget(ctx context.Context, cfg Config) error {
+	now, err := w.volumeUsed(ctx, cfg, w.phases.space, 0)
+	if err != nil {
+		return err
+	}
+	if !needsReclaim(now, cfg.Watermarks) {
+		return nil
+	}
 	ballast := w.ballastFor(cfg)
 	w.releaseBallast(ballast)
 
+	pass, cancel := w.passDeadline(ctx)
+	defer cancel()
+
 	target := reclaimTarget(cfg)
-	used, pending := w.retireShardsForReclaim(ctx, cfg, space, target)
-	res, err := w.evictUntilUnderTarget(ctx, cfg, w.phases.space, used, target, pending)
-	if err != nil {
+	used, pending := w.retireShardsForReclaim(pass, cfg, target)
+	res, err := w.evictUntilUnderTarget(pass, cfg, w.phases.space, used, target, pending)
+	// The budget running out ends the pass; only a cancelled ctx is a failure.
+	res.paused = errors.Is(pass.Err(), context.DeadlineExceeded) && ctx.Err() == nil
+	if err != nil && !res.paused {
 		return err
 	}
 	w.reportReclaim(res, target)
@@ -62,7 +101,7 @@ func (w *RetentionWorker) reclaimToTarget(ctx context.Context, cfg Config, space
 	// Restore the reserve so the next emergency has a way out too — but only
 	// once we are actually back under target, retiring shards deleted. Re-taking
 	// it while still full would just re-create the condition we escaped.
-	if res.used <= target && pending == 0 {
+	if !res.paused && res.used <= target && pending == 0 {
 		if err := ballast.Ensure(); err != nil {
 			w.logger.Warn("retention: could not restore ballast", "error", err)
 		}
@@ -76,6 +115,7 @@ type reclaimResult struct {
 	rounds        int
 	evicted       int64
 	windowMinutes int
+	paused        bool
 }
 
 // reclaimTarget is the volume-used level to evict back down to.
@@ -117,23 +157,31 @@ func (w *RetentionWorker) evictUntilUnderTarget(
 ) (reclaimResult, error) {
 	res := reclaimResult{used: used, windowMinutes: startWindowMinutes(cfg)}
 
-	for res.rounds = 0; res.rounds < reclaimRounds && res.used > target; res.rounds++ {
+	configured := res.windowMinutes
+	stillShort := func() (bool, error) {
+		used, err := w.volumeUsed(ctx, cfg, reporter, pending)
+		return used > target, err
+	}
+
+	for res.rounds = 0; res.rounds < reclaimRounds && res.used > target && ctx.Err() == nil; res.rounds++ {
 		res.windowMinutes = max(res.windowMinutes/2, reclaimFloorMinutes)
 		cutoff := time.Now().UTC().Add(-time.Duration(res.windowMinutes) * time.Minute)
-
-		n, err := w.evictOlderThan(ctx, cfg, cutoff)
-		if err != nil {
-			return res, err
+		if res.windowMinutes < configured {
+			// Error level, so it reaches BugBarn before anything is deleted.
+			w.logger.Error("retention: emergency eviction deletes spans younger than the configured retention",
+				"configured_minutes", configured,
+				"window_minutes", res.windowMinutes,
+				"volume_used_pct", int(res.used*100))
 		}
+
+		n, err := w.evictOlderThan(ctx, cfg, cutoff, stillShort)
 		res.evicted += n
-
-		space, err := reporter.DBSpace(ctx, cfg.DBPath)
 		if err != nil {
 			return res, err
 		}
-		res.used = space.UsedFraction()
-		if space.VolumeBytes > 0 {
-			res.used -= float64(pending) / float64(space.VolumeBytes)
+
+		if res.used, err = w.volumeUsed(ctx, cfg, reporter, pending); err != nil {
+			return res, err
 		}
 		w.logger.Warn("retention: emergency eviction round",
 			"round", res.rounds+1,
@@ -163,6 +211,10 @@ func (w *RetentionWorker) reportReclaim(res reclaimResult, target float64) {
 		"rows_evicted", res.evicted,
 		"window_minutes", res.windowMinutes,
 	}
+	if res.paused {
+		w.logger.Warn("retention: eviction pass used its budget, the next cycle carries on", fields...)
+		return
+	}
 	if res.used > target {
 		w.logger.Error("retention: could not reclaim to target — ingest is outrunning eviction", fields...)
 		return
@@ -174,51 +226,52 @@ func (w *RetentionWorker) reportReclaim(res reclaimResult, target float64) {
 // that grows with traffic. Errors, aggregates and error logs are left alone for
 // the same reason the tiering leaves them alone: they are the evidence an
 // operator needs about the incident that caused the pressure.
-func (w *RetentionWorker) evictOlderThan(ctx context.Context, cfg Config, cutoff time.Time) (int64, error) {
+//
+// more is asked before each table, and false ends the eviction there.
+func (w *RetentionWorker) evictOlderThan(
+	ctx context.Context, cfg Config, cutoff time.Time, more func() (bool, error),
+) (int64, error) {
 	var total int64
-
-	n, err := w.phases.spans.DeleteSpansOlderThan(cutoff)
-	if err != nil {
-		return total, err
-	}
-	total += n
-
-	if n, err := w.phases.signals.DeleteMetricsOlderThan(ctx, cutoff); err != nil {
-		return total, err
-	} else {
+	for _, step := range w.evictionSteps(ctx, cfg, cutoff) {
+		short, err := more()
+		if err != nil || !short {
+			return total, err
+		}
+		n, err := step()
 		total += n
+		if err != nil {
+			return total, err
+		}
 	}
-
-	errorLogCutoff := winErrorLogs.cutoff(time.Now().UTC(), cfg)
-	if n, err := w.phases.signals.DeleteLogsOlderThan(ctx, cutoff, errorLogCutoff); err != nil {
-		return total, err
-	} else {
-		total += n
-	}
-
-	errorCutoff := winErrors.cutoff(time.Now().UTC(), cfg)
-	if n, err := w.phases.spans.DeleteTraceSummariesOlderThan(ctx, cutoff, errorCutoff); err != nil {
-		return total, err
-	} else {
-		total += n
-	}
-
-	// The 5-minute rollup tier is raw telemetry too, and on a full volume it is
-	// usually the largest thing that may legally go — leaving it out is what let
-	// this loop grind the span window down to its floor while reporting that
-	// ingest was outrunning eviction. Deletion still stops at the compaction
-	// watermark, so nothing that has not been summarised is lost, and the coarse
-	// tiers are never touched: they are the history the ladder exists to keep.
-	if n, _, err := w.deleteRollupTiers(ctx, TierCritical.Apply(cfg), time.Now().UTC(), maxRollupRowsPerRound); err != nil {
-		return total, err
-	} else {
-		total += n
-	}
-	if n, _, err := w.deleteSpanRollupTiers(ctx, TierCritical.Apply(cfg), time.Now().UTC(), maxRollupRowsPerRound); err != nil {
-		return total, err
-	} else {
-		total += n
-	}
-
 	return total, nil
+}
+
+// evictionSteps are the deletes of one eviction round, in the order they run.
+func (w *RetentionWorker) evictionSteps(ctx context.Context, cfg Config, cutoff time.Time) []func() (int64, error) {
+	now := time.Now().UTC()
+	return []func() (int64, error){
+		func() (int64, error) { return w.phases.spans.DeleteSpansOlderThan(ctx, cutoff) },
+		func() (int64, error) { return w.phases.signals.DeleteMetricsOlderThan(ctx, cutoff) },
+		func() (int64, error) {
+			return w.phases.signals.DeleteLogsOlderThan(ctx, cutoff, winErrorLogs.cutoff(now, cfg))
+		},
+		func() (int64, error) {
+			return w.phases.spans.DeleteTraceSummariesOlderThan(ctx, cutoff, winErrors.cutoff(now, cfg))
+		},
+		// The 5-minute rollup tier is raw telemetry too, and on a full volume it
+		// is usually the largest thing that may legally go — leaving it out is
+		// what let this loop grind the span window down to its floor while
+		// reporting that ingest was outrunning eviction. Deletion still stops at
+		// the compaction watermark, so nothing that has not been summarised is
+		// lost, and the coarse tiers are never touched: they are the history the
+		// ladder exists to keep.
+		func() (int64, error) {
+			n, _, err := w.deleteRollupTiers(ctx, TierCritical.Apply(cfg), now, maxRollupRowsPerRound)
+			return n, err
+		},
+		func() (int64, error) {
+			n, _, err := w.deleteSpanRollupTiers(ctx, TierCritical.Apply(cfg), now, maxRollupRowsPerRound)
+			return n, err
+		},
+	}
 }

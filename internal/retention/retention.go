@@ -52,6 +52,8 @@ type RetentionWorker struct {
 	// ballast is the reserved space surrendered during emergency eviction.
 	ballast     *engine.Ballast
 	ballastOnce sync.Once
+	// passBudget overrides reclaimPassBudget; zero means the default.
+	passBudget time.Duration
 
 	// pressured is set when the last cycle found the volume critical, so Run
 	// tightens its interval instead of waiting a full period to look again.
