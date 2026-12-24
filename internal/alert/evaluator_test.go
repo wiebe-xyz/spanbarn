@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -114,9 +115,28 @@ func (m *mockAlertRepo) QueryMetricRollups(_ context.Context, f repository.Metri
 		if !f.To.IsZero() && r.Bucket.After(f.To) {
 			continue
 		}
+		if !rollupInEnvironment(r, f.Environment) {
+			continue
+		}
 		out = append(out, r)
 	}
 	return out, nil
+}
+
+// rollupInEnvironment mirrors the repository's environment scope: a series
+// belongs to the environment its deployment.environment label names, and a
+// series without the label belongs to production.
+func rollupInEnvironment(r repository.MetricRollup, env string) bool {
+	if env == "" || env == "all" {
+		return true
+	}
+	const marker = `"deployment.environment":"`
+	i := strings.Index(r.Attributes, marker)
+	if i < 0 {
+		return env == "production"
+	}
+	rest := r.Attributes[i+len(marker):]
+	return strings.HasPrefix(rest, env+`"`)
 }
 
 func (m *mockAlertRepo) UpdateAlertLastTriggered(alertID int64, at time.Time) error {
