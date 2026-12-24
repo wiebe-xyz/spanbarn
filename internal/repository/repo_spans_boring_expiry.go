@@ -20,10 +20,18 @@ import (
 // about 366 traces on prod, so that job ran some 1,400 summary statements
 // beside the delete, and one held the spans writer for 5.6 s (2026-10-28).
 
-// boringExpiryChunk is how many expired spans one delete job removes. It is a
+// boringExpiryChunk is the most expired spans one delete job removes. It is a
 // quarter of retentionDeleteBatch: 1000-span jobs took 2 to 5 s on prod volume
-// pressure and cold dashboard reads queued behind them (#611).
-const boringExpiryChunk = 250
+// pressure and cold dashboard reads queued behind them (#611). On a slow disk
+// the jobs shrink towards boringExpiryFloor, see jobSize.
+const (
+	boringExpiryChunk = 250
+	boringExpiryFloor = 10
+)
+
+// boringPassLimit ends one cycle's span expiry, so small jobs on a slow disk
+// do not hold back the rest of the retention cycle. The next cycle continues.
+const boringPassLimit = 5 * time.Minute
 
 // boringExpiryLabel keeps the label the batched delete had, so slow writes
 // before and after the change group under one op.
@@ -63,6 +71,7 @@ func (r *Repository) DeleteExpiredBoringSpans(ctx context.Context, now time.Time
 	cutoff := now.UTC()
 	var total int64
 	var took time.Duration
+	passStarted := time.Now()
 	for first := true; ; first = false {
 		if !first {
 			if err := r.yieldAfterBatch(ctx, took); err != nil {
@@ -72,14 +81,18 @@ func (r *Repository) DeleteExpiredBoringSpans(ctx context.Context, now time.Time
 		if err := ctx.Err(); err != nil {
 			return total, err
 		}
+		if time.Since(passStarted) >= boringPassLimit {
+			return total, nil
+		}
 		started := time.Now()
-		ids, keys, err := r.boringVictims(ctx, cutoff)
+		limit := r.spanExpiryJob.rows(boringExpiryChunk)
+		ids, keys, err := r.boringVictims(ctx, cutoff, limit)
 		if err != nil || len(ids) == 0 {
 			return total, err
 		}
 		n, err := r.deleteBoringChunk(ctx, ids, keys, cutoff)
 		total += n
-		if err != nil || n == 0 || len(ids) < boringExpiryChunk {
+		if err != nil || n == 0 || len(ids) < limit {
 			return total, err
 		}
 		took = time.Since(started)
@@ -100,15 +113,15 @@ func (r *Repository) yieldBetweenBatches(ctx context.Context) bool {
 	}
 }
 
-// boringVictims reads up to boringExpiryChunk expired spans, oldest expiry
+// boringVictims reads up to limit expired spans, oldest expiry
 // first, on the read pool when there is one, and the distinct traces they
 // belong to.
-func (r *Repository) boringVictims(ctx context.Context, cutoff time.Time) ([]int64, []TraceKey, error) {
+func (r *Repository) boringVictims(ctx context.Context, cutoff time.Time, limit int) ([]int64, []TraceKey, error) {
 	var q rowQuerier = r.db
 	if r.logTrimReads != nil {
 		q = r.logTrimReads
 	}
-	rows, err := q.QueryContext(ctx, boringVictimsSQL, cutoff, boringExpiryChunk)
+	rows, err := q.QueryContext(ctx, boringVictimsSQL, cutoff, limit)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -139,6 +152,10 @@ func (r *Repository) boringVictims(ctx context.Context, cutoff time.Time) ([]int
 // refreshes the traces that keep spans through RefreshTraceStructure.
 func (r *Repository) deleteBoringChunk(ctx context.Context, ids []int64, keys []TraceKey, cutoff time.Time) (int64, error) {
 	n, err := r.submitRows(engine.FamilySpans, writescheduler.Low, boringExpiryLabel, func(db *sql.DB) (int64, error) {
+		started := time.Now()
+		defer func() {
+			r.spanExpiryJob.ran(len(ids), time.Since(started), boringExpiryFloor, boringExpiryChunk)
+		}()
 		return deleteRowsByID(ctx, db, deleteBoringRowsSQL, ids, cutoff)
 	})
 	if err != nil || n == 0 {
@@ -151,10 +168,13 @@ func (r *Repository) deleteBoringChunk(ctx context.Context, ids []int64, keys []
 	return n, r.RefreshTraceStructure(ctx, kept)
 }
 
-// boringSummaryChunk is how many traces one summary job checks. A check is
+// boringSummaryChunk is the most traces one summary job checks. A check is
 // three index seeks, and on prod's cold disk one job over a whole chunk's 366
 // traces held the spans writer for 2,043 ms (2026-10-28 17:01), 5.6 ms a trace.
-const boringSummaryChunk = 100
+const (
+	boringSummaryChunk = 100
+	boringSummaryFloor = 5
+)
 
 // boringSummaryWarmSQL reads the pages the summary delete seeks: the summary
 // row in the table (span_count is outside the key index, so the read reaches
@@ -164,19 +184,26 @@ const boringSummaryWarmSQL = `SELECT
 	EXISTS (SELECT 1 FROM spans INDEXED BY idx_spans_trace WHERE project_id = ?1 AND trace_id = ?2),
 	EXISTS (SELECT 1 FROM error_samples WHERE project_id = ?1 AND trace_id = ?2)`
 
-// dropSpanlessSummariesInParts drops the spanless summaries of keys
+// dropSpanlessSummariesInParts drops the spanless summaries of keys, at most
 // boringSummaryChunk traces per job, each part warmed on the read pool first so
 // the job finds its pages cached. It returns the keys whose summary stays. A
 // stop between parts leaves the later summaries for the next cycle.
 func (r *Repository) dropSpanlessSummariesInParts(ctx context.Context, keys []TraceKey) ([]TraceKey, error) {
 	var kept []TraceKey
-	for _, part := range chunkTraceKeys(keys, boringSummaryChunk) {
+	for len(keys) > 0 {
+		n := min(r.summaryExpiryJob.rows(boringSummaryChunk), len(keys))
+		part := keys[:n]
+		keys = keys[n:]
 		if err := ctx.Err(); err != nil {
 			return kept, err
 		}
 		r.warmSummaryKeys(ctx, part)
 		var stay []TraceKey
 		if _, err := r.submitRows(engine.FamilySpans, writescheduler.Low, boringSummaryLabel, func(db *sql.DB) (int64, error) {
+			started := time.Now()
+			defer func() {
+				r.summaryExpiryJob.ran(len(part), time.Since(started), boringSummaryFloor, boringSummaryChunk)
+			}()
 			var e error
 			if stay, e = dropSpanlessSummaries(ctx, db, part); e != nil {
 				return 0, e
