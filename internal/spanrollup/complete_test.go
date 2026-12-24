@@ -110,19 +110,24 @@ func TestCompleteTakesAQuietBucketForCovered(t *testing.T) {
 	}
 }
 
-// More empty buckets than maxQuietBuckets in one segment read as rollups that
-// were off, quiet or not.
-func TestCompleteCapsQuietBuckets(t *testing.T) {
-	repo := testRepo(t)
+// An outage leaves hours of buckets without rows or spans. They are quiet at
+// any length, and one span inside the stretch still makes it a gap.
+func TestCompleteTakesALongQuietStretchForCovered(t *testing.T) {
+	repo, db := testRepoDB(t)
 	h0 := time.Date(2026, 10, 26, 10, 0, 0, 0, time.UTC)
-	skip := make([]int, 0, maxQuietBuckets+1)
-	for i := 1; i <= maxQuietBuckets+1; i++ {
+	const n = 144 // twelve hours
+	skip := make([]int, 0, n)
+	for i := 1; i < n-1; i++ {
 		skip = append(skip, i)
 	}
-	rowsExcept(t, repo, h0, maxQuietBuckets+3, skip...)
-	end := h0.Add(time.Duration(maxQuietBuckets+3) * 5 * time.Minute)
+	rowsExcept(t, repo, h0, n, skip...)
+	end := h0.Add(n * 5 * time.Minute)
+	if !complete(t, repo, repo, h0, end, end) {
+		t.Fatal("a quiet stretch of 142 buckets does not count as covered")
+	}
+	arrive(t, repo, db, h0.Add(7*time.Hour))
 	if complete(t, repo, repo, h0, end, end) {
-		t.Errorf("%d quiet buckets in one segment count as complete", maxQuietBuckets+1)
+		t.Error("a stretch in which a span arrived counts as covered")
 	}
 }
 
