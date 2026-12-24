@@ -4,6 +4,11 @@ metadata:
   name: spanbarn-ingest
 spec:
   template:
+    metadata:
+      labels:
+        # As on the writer: keeps the CPU request from being rewritten
+        # (k3s-infra#79).
+        resources.wiebe.xyz/keep-requests: "allow"
     spec:
       containers:
         - name: spanbarn-ingest
@@ -24,12 +29,15 @@ spec:
           # GOMEMLIMIT 1800MiB (60%), which keeps the same share for the heap
           # and about 1.2 GiB for the cache and non-heap. ssd2 has 62 GiB
           # allocatable and ran at 13% memory use when this was set.
+          # 2026-12-24: CI pods on ssd2 request 1000m each, load was 53 to 62
+          # on 12 cores, and at a 50m request this pod got almost no CPU under
+          # that contention. The request is 500m.
           env:
             - name: GOMEMLIMIT
               value: "1800MiB"
           resources:
             requests:
-              cpu: 50m
+              cpu: 500m
               memory: 128Mi
             limits:
               cpu: "2"
