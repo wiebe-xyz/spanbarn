@@ -48,11 +48,6 @@ func (f arrivalsFunc) SpansIngestedBetween(ctx context.Context, from, to time.Ti
 	return f(ctx, from, to)
 }
 
-// maxQuietBuckets bounds the empty 5-minute buckets one segment may hold and
-// still count as complete. Each one costs a lookup in spans, and a long run of
-// them is more likely rollups that were off than ingest that was quiet.
-const maxQuietBuckets = 32
-
 // Complete reports whether every bucket the segments read holds rows. A
 // bucket without rows is a gap when spans arrived in it: no writer rolled
 // them up then (an older version ran, or the rollups were off), so a read
