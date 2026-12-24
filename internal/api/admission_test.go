@@ -184,16 +184,21 @@ func TestAdmissionUnaryInterceptor(t *testing.T) {
 // after the wait, takes the last reading instead of queuing behind it.
 func TestAdmissionStalledProbeHoldsUpNoRequest(t *testing.T) {
 	release := make(chan struct{})
+	stalled := make(chan struct{})
 	var calls atomic.Int64
 	a := NewAdmission(func(context.Context) (float64, bool) {
-		if calls.Add(1) > 1 {
+		if calls.Add(1) == 2 {
+			close(stalled)
 			<-release
 		}
 		return 0.1, true
 	}, 0.95)
-	a.probeWait = 20 * time.Millisecond
 	a.ttl = 0
-	a.Accepting(context.Background()) // first reading
+	// Wait out the first reading: on a busy host its goroutine can take longer
+	// to start than a short probeWait.
+	a.probeWait = time.Minute
+	a.Accepting(context.Background())
+	a.probeWait = 20 * time.Millisecond
 
 	var wg sync.WaitGroup
 	done := make(chan struct{})
@@ -212,6 +217,7 @@ func TestAdmissionStalledProbeHoldsUpNoRequest(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("requests waited on the stalled probe")
 	}
+	<-stalled // the request that started it may have given up before it ran
 	if got := calls.Load(); got != 2 {
 		t.Errorf("probe started %d times, want 2 (the first reading and one stalled)", got)
 	}
