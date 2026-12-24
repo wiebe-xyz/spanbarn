@@ -33,6 +33,7 @@ patches:
           value: "__VERSION__"
   - path: patch-resources.yaml
   - path: patch-resources-ingest.yaml
+  - path: patch-resources-redis-queue.yaml
   - path: patch-ssd2.yaml
   - path: patch-ssd2-no-volume.yaml
   - path: configmap-retention-patch.yaml
