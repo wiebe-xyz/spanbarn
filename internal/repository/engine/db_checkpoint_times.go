@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"syscall"
 	"time"
 )
 
@@ -59,9 +60,31 @@ const (
 	vacuumStep  = 500
 )
 
-// vacuumFreed reclaims freed pages after a checkpoint. It is a no-op when
-// auto_vacuum != INCREMENTAL (i.e. before migration 018 has run).
+// vacuumBelowFreeShare is the share of the volume that must be free for a
+// checkpoint to leave freed pages in the file. SQLite reuses them for new rows,
+// so returning them buys nothing while there is room, and it costs random I/O on
+// the writer: with 2.9M free pages one checkpoint's vacuum took 162 s and the
+// staging flush stood still behind it (#780). It matches the retention ladder's
+// elevated level (75% used).
+const vacuumBelowFreeShare = 0.25
+
+// volumeFreeShare reports the free share of the volume that holds path, false
+// when it cannot be read. A variable so tests do not depend on the host's disk.
+var volumeFreeShare = func(path string) (float64, bool) {
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(filepath.Dir(path), &st); err != nil || st.Blocks == 0 {
+		return 0, false
+	}
+	return float64(st.Bavail) / float64(st.Blocks), true
+}
+
+// vacuumFreed reclaims freed pages after a checkpoint when the volume is short
+// of room, or cannot be measured. It is a no-op when auto_vacuum != INCREMENTAL
+// (i.e. before migration 018 has run).
 func (d *DB) vacuumFreed(ctx context.Context, times *checkpointTimes) {
+	if share, ok := volumeFreeShare(d.path); ok && d.path != "" && share > vacuumBelowFreeShare {
+		return
+	}
 	start := time.Now()
 	d.vacuumInSteps(ctx, func() {})
 	times.vacuum += time.Since(start)

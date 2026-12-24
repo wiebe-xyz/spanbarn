@@ -18,6 +18,7 @@ import (
 // self-inflicted "wedge" the goroutine dump revealed.
 type StagingReader interface {
 	ReadyStagingTraceIDs(ctx context.Context, cutoff time.Time, limit int) ([]string, error)
+	ReadyNewestStagingTraceIDs(ctx context.Context, cutoff time.Time, limit int) ([]string, error)
 	GetStagingSpansByTraceIDs(ctx context.Context, traceIDs []string) ([]repository.Span, error)
 	CountStagingRows(ctx context.Context) (int64, error)
 	// OldestStagingIngestedAt is the ingest time of the oldest staged row, zero
@@ -43,7 +44,11 @@ type StagingFlusherConfig struct {
 	// DiskUsed reads how full the volume is, 0 to 1. Nil means the age backstop
 	// always runs. Unprocessed rows are spans nobody has stored yet, so a
 	// volume with room keeps them for the flush to catch up on.
-	DiskUsed        func(ctx context.Context) (float64, bool)
+	DiskUsed func(ctx context.Context) (float64, bool)
+	// WALBytes reads the size of the write-ahead log files. At PauseAtWALBytes
+	// the flush waits for a checkpoint to truncate them. Nil disables the gate.
+	WALBytes        func(ctx context.Context) (int64, bool)
+	PauseAtWALBytes int64         // default DefaultPauseAtWALBytes
 	DropAtDiskUsed  float64       // volume fraction at which rows past MaxAge are dropped (default 0.90)
 	BatchTraces     int           // max ready traces processed per flush transaction
 	SlowThresholdUs int64         // classification: spans slower than this make a trace interesting
@@ -71,6 +76,7 @@ type StagingFlusher struct {
 	lastStored   int64
 	oldestAgeSec atomic.Int64 // age of the oldest staged row at the last GC pass
 	lastBacklog  time.Time    // when the backlog alert last logged
+	lastWALPause time.Time    // when the WAL pause last logged
 }
 
 // NewStagingFlusher creates a flusher. reader MUST be the read-only connection so
@@ -94,6 +100,9 @@ func NewStagingFlusher(reader StagingReader, repo StagingRepository, cfg Staging
 	}
 	if cfg.DropAtDiskUsed <= 0 {
 		cfg.DropAtDiskUsed = 0.90
+	}
+	if cfg.PauseAtWALBytes <= 0 {
+		cfg.PauseAtWALBytes = DefaultPauseAtWALBytes
 	}
 	if cfg.BatchTraces <= 0 {
 		cfg.BatchTraces = 200
@@ -129,21 +138,8 @@ func (f *StagingFlusher) flushLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			// Process ready traces, but cap iterations per tick so the flush
-			// yields the single connection back to staging inserts and returns
-			// to the ticker regularly instead of monopolizing the loop.
-			for i := 0; i < maxFlushIterationsPerTick; i++ {
-				n, err := f.flushOnce(ctx)
-				if err != nil {
-					if ctx.Err() != nil {
-						return
-					}
-					f.logger.Error("staging flush error", "error", err)
-					break
-				}
-				if n < f.cfg.BatchTraces {
-					break // caught up
-				}
+			if !f.flushTick(ctx) {
+				return
 			}
 		}
 	}
@@ -165,8 +161,13 @@ func (f *StagingFlusher) gcLoop(ctx context.Context) {
 // flushOnce processes up to BatchTraces ready traces and returns how many it
 // handled (0 means nothing was ready).
 func (f *StagingFlusher) flushOnce(ctx context.Context) (int, error) {
+	return f.flushFrom(ctx, f.reader.ReadyStagingTraceIDs)
+}
+
+// flushFrom is flushOnce over the ready traces that pick returns.
+func (f *StagingFlusher) flushFrom(ctx context.Context, pick func(context.Context, time.Time, int) ([]string, error)) (int, error) {
 	cutoff := time.Now().Add(-f.cfg.Window)
-	traceIDs, err := f.reader.ReadyStagingTraceIDs(ctx, cutoff, f.cfg.BatchTraces)
+	traceIDs, err := pick(ctx, cutoff, f.cfg.BatchTraces)
 	if err != nil {
 		return 0, err
 	}
