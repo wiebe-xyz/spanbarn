@@ -27,48 +27,37 @@ func fillStaging(t *testing.T, repo *Repository, n, old int) {
 	}
 }
 
-func bestOf(runs int, f func()) time.Duration {
-	best := time.Hour
-	for i := 0; i < runs; i++ {
-		start := time.Now()
-		f()
-		if d := time.Since(start); d < best {
-			best = d
-		}
-	}
-	return best
-}
-
-// The two queries the flusher runs every pass must cost the same on a staging
-// table of 8,000 rows and of 80,000 rows. Both used to read every row, which
-// held the writer 35 s a minute at 1.7M rows.
-func TestStagingHeadQueriesCostDoesNotGrowWithTheTable(t *testing.T) {
+// The two queries the flusher runs every pass read the head of the staging
+// table only, so they cost the same however large it grows. Both used to read
+// every row, which held the writer 35 s a minute at 1.7M rows. Old rows placed
+// behind the head, which ids in insert order never produce, show how far a
+// query reads: one that stays at the head does not see them.
+func TestStagingHeadQueriesReadTheHeadOnly(t *testing.T) {
 	ctx := context.Background()
-	small, large := setupTestDB(t), setupTestDB(t)
-	fillStaging(t, small, 8_000, 500)
-	fillStaging(t, large, 80_000, 500)
+	repo := setupTestDB(t)
+	head := max(stagingHeadRows, retentionDeleteBatch)
+	fillStaging(t, repo, head+100, 0)
+	err := repo.execLow(engine.FamilySpans, func(db *sql.DB) error {
+		_, err := db.Exec(`UPDATE spans_staging SET ingested_at = datetime('now', '-48 hours') WHERE id > ?`, head)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("age the tail: %v", err)
+	}
 
-	ready := func(r *Repository) time.Duration {
-		return bestOf(7, func() {
-			if _, err := r.ReadyStagingTraceIDs(ctx, time.Now().Add(-time.Hour), 200); err != nil {
-				t.Fatal(err)
-			}
-		})
+	ids, err := repo.ReadyStagingTraceIDs(ctx, time.Now().Add(-time.Hour), 200)
+	if err != nil {
+		t.Fatal(err)
 	}
-	// A cutoff nothing is older than: the delete's last pass, the one that used
-	// to scan the whole table to find nothing.
-	del := func(r *Repository) time.Duration {
-		return bestOf(7, func() {
-			if _, err := r.DeleteStagingOlderThan(ctx, time.Now().Add(-24*time.Hour)); err != nil {
-				t.Fatal(err)
-			}
-		})
+	if len(ids) != 0 {
+		t.Errorf("ReadyStagingTraceIDs found %d traces behind the head", len(ids))
 	}
-	for name, f := range map[string]func(*Repository) time.Duration{"ReadyStagingTraceIDs": ready, "DeleteStagingOlderThan": del} {
-		s, l := f(small), f(large)
-		if l > 3*s+3*time.Millisecond {
-			t.Errorf("%s: %v on 80k rows against %v on 8k rows; the cost grows with the table", name, l, s)
-		}
+	n, err := repo.DeleteStagingOlderThan(ctx, time.Now().Add(-24*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(n) != 0 {
+		t.Errorf("DeleteStagingOlderThan deleted %v behind the head", n)
 	}
 }
 
