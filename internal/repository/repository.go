@@ -81,6 +81,9 @@ type Repository struct {
 	writers          [engine.NumFamilies]*sql.DB
 	schedulers       [engine.NumFamilies]*writescheduler.Scheduler
 	deleteBatchYield time.Duration
+	// spanExpiryJob and summaryExpiryJob size the boring expiry's delete jobs.
+	spanExpiryJob    jobSize
+	summaryExpiryJob jobSize
 	// shards, when set, takes the inserts of the families it shards.
 	shards *engine.ShardManager
 	// shardReaders, when set, serves the reads of every family with shards.
