@@ -205,6 +205,7 @@ func (s *standaloneMode) wireAPI() {
 	// Query service reads from the read-only DB, never contesting the write connection.
 	s.querySvc = service.NewQueryService(s.queryRepo, logger, s.ratioLookup)
 	applySpanRollupReads(s.querySvc, cfg)
+	s.querySvc.SetWarmHold(walOverFlushPause(s.repo, cfg.Storage.DBPath))
 
 	queryCache := newQueryCache(cfg, logger, true)
 	s.querySvc.SetCache(queryCache)
