@@ -18,6 +18,7 @@ import (
 // self-inflicted "wedge" the goroutine dump revealed.
 type StagingReader interface {
 	ReadyStagingTraceIDs(ctx context.Context, cutoff time.Time, limit int) ([]string, error)
+	ReadyNewestStagingTraceIDs(ctx context.Context, cutoff time.Time, limit int) ([]string, error)
 	GetStagingSpansByTraceIDs(ctx context.Context, traceIDs []string) ([]repository.Span, error)
 	CountStagingRows(ctx context.Context) (int64, error)
 	// OldestStagingIngestedAt is the ingest time of the oldest staged row, zero
@@ -160,8 +161,13 @@ func (f *StagingFlusher) gcLoop(ctx context.Context) {
 // flushOnce processes up to BatchTraces ready traces and returns how many it
 // handled (0 means nothing was ready).
 func (f *StagingFlusher) flushOnce(ctx context.Context) (int, error) {
+	return f.flushFrom(ctx, f.reader.ReadyStagingTraceIDs)
+}
+
+// flushFrom is flushOnce over the ready traces that pick returns.
+func (f *StagingFlusher) flushFrom(ctx context.Context, pick func(context.Context, time.Time, int) ([]string, error)) (int, error) {
 	cutoff := time.Now().Add(-f.cfg.Window)
-	traceIDs, err := f.reader.ReadyStagingTraceIDs(ctx, cutoff, f.cfg.BatchTraces)
+	traceIDs, err := pick(ctx, cutoff, f.cfg.BatchTraces)
 	if err != nil {
 		return 0, err
 	}

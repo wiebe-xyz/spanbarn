@@ -42,7 +42,14 @@ func (f *StagingFlusher) flushTick(ctx context.Context) bool {
 		return true
 	}
 	for i := 0; i < maxFlushIterationsPerTick; i++ {
-		n, err := f.flushOnce(ctx)
+		// Every second batch starts from the newest rows, so fresh traces stay
+		// readable while the flush works through a backlog (#780).
+		newest := i%2 == 1
+		pick := f.reader.ReadyStagingTraceIDs
+		if newest {
+			pick = f.reader.ReadyNewestStagingTraceIDs
+		}
+		n, err := f.flushFrom(ctx, pick)
 		if err != nil {
 			if ctx.Err() != nil {
 				return false
@@ -50,7 +57,9 @@ func (f *StagingFlusher) flushTick(ctx context.Context) bool {
 			f.logger.Error("staging flush error", "error", err)
 			break
 		}
-		if n < f.cfg.BatchTraces {
+		// Only the oldest end says whether the flush has caught up: the newest
+		// rows can yield a short batch while a backlog waits.
+		if !newest && n < f.cfg.BatchTraces {
 			break // caught up
 		}
 	}

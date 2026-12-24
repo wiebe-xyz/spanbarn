@@ -55,3 +55,16 @@ func TestStagingFlushRunsWhenTheWALSizeCannotBeRead(t *testing.T) {
 		t.Fatal("an unreadable WAL size stopped the flush")
 	}
 }
+
+// Every second batch of a tick starts from the newest rows, so a backlog does
+// not hide fresh traces.
+func TestFlushTickAlternatesOldestAndNewest(t *testing.T) {
+	var logged bytes.Buffer
+	wal := int64(0)
+	f, repo := walGateFixture(&wal, true, &logged)
+	f.cfg.BatchTraces = 1
+	f.flushTick(context.Background())
+	if repo.newestAsked != 1 {
+		t.Fatalf("newest rows asked %d times after a full first batch, want 1", repo.newestAsked)
+	}
+}

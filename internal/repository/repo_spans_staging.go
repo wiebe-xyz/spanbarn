@@ -77,16 +77,31 @@ func (r *Repository) InsertSpansStaging(ctx context.Context, spans []Span) error
 // held the single writer for 35 s a minute.
 const stagingHeadRows = 4000
 
+// ReadyNewestStagingTraceIDs is ReadyStagingTraceIDs from the other end: the
+// ready traces among the last stagingHeadRows rows by id, newest first. During a
+// backlog the flush alternates the two, so fresh traces stay readable (#780).
+func (r *Repository) ReadyNewestStagingTraceIDs(ctx context.Context, cutoff time.Time, limit int) ([]string, error) {
+	return r.readyTraceIDs(ctx,
+		`SELECT trace_id FROM (
+			SELECT id, trace_id, ingested_at FROM spans_staging ORDER BY id DESC LIMIT ?
+		 ) WHERE ingested_at < ?
+		 GROUP BY trace_id ORDER BY MAX(id) DESC LIMIT ?`, cutoff, limit)
+}
+
 // ReadyStagingTraceIDs returns up to limit trace_ids with a staged span older
 // than cutoff (i.e. the trace has had the full buffering window to arrive),
 // oldest first. It reads the first stagingHeadRows rows by id only: a trace
 // that has an old row is ready, and old rows are at the head.
 func (r *Repository) ReadyStagingTraceIDs(ctx context.Context, cutoff time.Time, limit int) ([]string, error) {
-	rows, err := r.db.QueryContext(ctx,
+	return r.readyTraceIDs(ctx,
 		`SELECT trace_id FROM (
 			SELECT id, trace_id, ingested_at FROM spans_staging ORDER BY id LIMIT ?
 		 ) WHERE ingested_at < ?
-		 GROUP BY trace_id ORDER BY MIN(id) LIMIT ?`, stagingHeadRows, cutoff.UTC(), limit)
+		 GROUP BY trace_id ORDER BY MIN(id) LIMIT ?`, cutoff, limit)
+}
+
+func (r *Repository) readyTraceIDs(ctx context.Context, query string, cutoff time.Time, limit int) ([]string, error) {
+	rows, err := r.db.QueryContext(ctx, query, stagingHeadRows, cutoff.UTC(), limit)
 	if err != nil {
 		return nil, err
 	}
