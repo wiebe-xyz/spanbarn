@@ -122,6 +122,16 @@ func (t Tier) Apply(cfg Config) Config {
 	return cfg
 }
 
+// readTier reads the volume and returns its space, used share and tier. A read
+// that fails keeps last.
+func (w *RetentionWorker) readTier(ctx context.Context, cfg Config, last engine.Space) (engine.Space, float64, Tier) {
+	if fresh, err := w.phases.space.DBSpace(ctx, cfg.DBPath); err == nil && fresh.Measured() {
+		last = fresh
+	}
+	used := last.UsedFraction()
+	return last, used, TierFor(used, cfg.Watermarks)
+}
+
 // applyDiskPressure samples the volume and shortens cfg's raw-telemetry windows
 // if the disk is filling. Returns cfg unchanged when space cannot be measured,
 // when pressure checking is disabled, or when the tier is normal.
@@ -189,12 +199,9 @@ func (w *RetentionWorker) applyDiskPressure(ctx context.Context, cfg Config) Con
 		}
 		// Eviction takes minutes and the volume can be grown meanwhile. The
 		// windows below shorten on what it reads now.
-		if fresh, err := w.phases.space.DBSpace(ctx, cfg.DBPath); err == nil && fresh.Measured() {
-			space, used = fresh, fresh.UsedFraction()
-			if tier = TierFor(used, cfg.Watermarks); tier == TierNormal {
-				w.pressured.Store(false)
-				return cfg
-			}
+		if space, used, tier = w.readTier(ctx, cfg, space); tier == TierNormal {
+			w.pressured.Store(false)
+			return cfg
 		}
 	}
 
