@@ -2,6 +2,7 @@ package repository
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 
 	"github.com/wiebe-xyz/spanbarn/internal/filter"
@@ -71,13 +72,35 @@ func (f SpanFilter) appendExprWhere(where []string, args []any) ([]string, []any
 	return append(where, pred), append(args, a...), nil
 }
 
+// onlyProductionEnvironment reports whether the filter's one condition is the
+// production environment, which nearly every trace matches and which the web
+// app sends by default.
+func (f SpanFilter) onlyProductionEnvironment() bool {
+	expr, err := f.scopedExpr()
+	if err != nil {
+		return false
+	}
+	node, _ := filter.EnvironmentNode(filter.ProductionEnvironment)
+	want, _ := filter.Conjoin(nil, []filter.Node{node})
+	return reflect.DeepEqual(expr, want)
+}
+
 // appendTraceExprWhere keeps the traces that hold a span matching the filter
 // expression. The subquery is bounded by project and ingested_at, so it scans
 // the same window as the trace list and nothing older.
+//
+// For the production environment alone it asks per trace instead. Listing
+// every production trace id of the window first read all its spans and ran out
+// of the read budget, while a page needs only about as many lookups as it has
+// rows.
 func (f SpanFilter) appendTraceExprWhere(where []string, args []any) ([]string, []any, error) {
 	pred, a, err := f.exprPredicate()
 	if err != nil || pred == "" {
 		return where, args, err
+	}
+	if f.onlyProductionEnvironment() {
+		return append(where, "EXISTS (SELECT 1 FROM spans WHERE spans.trace_id = trace_summaries.trace_id AND "+pred+")"),
+			append(args, a...), nil
 	}
 	sub := []string{"ingested_at >= ?"}
 	subArgs := []any{f.From}

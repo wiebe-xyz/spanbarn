@@ -72,7 +72,9 @@ func (r *Repository) SearchTraceSummaries(ctx context.Context, f SpanFilter, min
 	case f.SortErrorsFirst:
 		q = errorsFirstSummaryQuery(whereSQL, limit, f.Offset)
 		args = append(args, args...)
-	case f.ProjectID == 0 && f.Status == "":
+	// A filter that lists the window's trace ids first must run once, so it
+	// stays on the single query.
+	case f.ProjectID == 0 && f.Status == "" && (f.Expr == nil && f.Environment == "" || f.onlyProductionEnvironment()):
 		q = newestSummaryQuery(whereSQL, limit, f.Offset)
 		args = append(args, args...)
 	}
