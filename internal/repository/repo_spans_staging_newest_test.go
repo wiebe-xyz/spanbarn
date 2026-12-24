@@ -30,3 +30,23 @@ func TestReadyNewestStagingTraceIDsReturnsTheTailFirst(t *testing.T) {
 		t.Fatalf("traces still buffering came back: %v, %v", got, err)
 	}
 }
+
+// More rows than one read covers arrive within the buffering window under load.
+// The newest ready traces are behind them and still have to be found.
+func TestReadyNewestStagingSkipsTheRowsStillBuffering(t *testing.T) {
+	ctx := context.Background()
+	repo := setupTestDB(t)
+	cutoff := time.Now().Add(-time.Hour)
+	if got, err := repo.ReadyNewestStagingTraceIDs(ctx, cutoff, 2); err != nil || len(got) != 0 {
+		t.Fatalf("empty table: %v, %v", got, err)
+	}
+	fillStaging(t, repo, stagingHeadRows+600, 500)
+
+	got, err := repo.ReadyNewestStagingTraceIDs(ctx, cutoff, 2)
+	if err != nil {
+		t.Fatalf("ReadyNewestStagingTraceIDs: %v", err)
+	}
+	if len(got) != 2 || got[0] != "trace-50" || got[1] != "trace-49" {
+		t.Fatalf("newest ready = %v, want [trace-50 trace-49]", got)
+	}
+}

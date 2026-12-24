@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -78,14 +79,51 @@ func (r *Repository) InsertSpansStaging(ctx context.Context, spans []Span) error
 const stagingHeadRows = 4000
 
 // ReadyNewestStagingTraceIDs is ReadyStagingTraceIDs from the other end: the
-// ready traces among the last stagingHeadRows rows by id, newest first. During a
-// backlog the flush alternates the two, so fresh traces stay readable (#780).
+// ready traces among the stagingHeadRows rows that end at the newest ready row,
+// newest first. During a backlog the flush alternates the two, so fresh traces
+// stay readable (#780). The rows still inside the buffering window are skipped
+// first: reading the last rows of the table found nothing ready whenever more
+// than stagingHeadRows rows arrived within one window.
 func (r *Repository) ReadyNewestStagingTraceIDs(ctx context.Context, cutoff time.Time, limit int) ([]string, error) {
+	last, err := r.newestStagingIDBefore(ctx, cutoff)
+	if err != nil || last == 0 {
+		return nil, err
+	}
 	return r.readyTraceIDs(ctx,
 		`SELECT trace_id FROM (
-			SELECT id, trace_id, ingested_at FROM spans_staging ORDER BY id DESC LIMIT ?
+			SELECT id, trace_id, ingested_at FROM spans_staging WHERE id <= `+strconv.FormatInt(last, 10)+` ORDER BY id DESC LIMIT ?
 		 ) WHERE ingested_at < ?
 		 GROUP BY trace_id ORDER BY MAX(id) DESC LIMIT ?`, cutoff, limit)
+}
+
+// newestStagingIDBefore returns the id of the newest staged row ingested before
+// cutoff, 0 when there is none. ingested_at has no index and rises with id, so
+// it halves the id range, one indexed row per step.
+func (r *Repository) newestStagingIDBefore(ctx context.Context, cutoff time.Time) (int64, error) {
+	var first, last sql.NullInt64
+	if err := r.db.QueryRowContext(ctx, `SELECT
+		(SELECT id FROM spans_staging ORDER BY id LIMIT 1),
+		(SELECT id FROM spans_staging ORDER BY id DESC LIMIT 1)`).Scan(&first, &last); err != nil {
+		return 0, err
+	}
+	var found int64
+	for lo, hi := first.Int64, last.Int64; first.Valid && lo <= hi; {
+		mid := lo + (hi-lo)/2
+		var id int64
+		var older bool
+		err := r.db.QueryRowContext(ctx,
+			`SELECT id, ingested_at < ? FROM spans_staging WHERE id >= ? ORDER BY id LIMIT 1`,
+			cutoff.UTC(), mid).Scan(&id, &older)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return 0, err
+		}
+		if err == nil && older {
+			found, lo = id, id+1
+		} else {
+			hi = mid - 1
+		}
+	}
+	return found, nil
 }
 
 // ReadyStagingTraceIDs returns up to limit trace_ids with a staged span older
