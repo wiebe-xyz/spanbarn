@@ -86,8 +86,10 @@ func TestStagingFlushRunsSmallBatchesPastTheLongestPause(t *testing.T) {
 	f.walPausedSince = time.Now().Add(-2 * time.Minute)
 	f.lastWALPause = time.Time{}
 	f.flushTick(context.Background())
-	if repo.commits != walOverdueBatches {
-		t.Fatalf("commits = %d past the longest pause, want %d", repo.commits, walOverdueBatches)
+	// The fixture hands out its one trace once, so the batch from the newest
+	// end finds nothing to commit.
+	if repo.commits != 1 || repo.newestAsked != 1 {
+		t.Fatalf("commits = %d, newest asks = %d past the longest pause, want 1 and 1", repo.commits, repo.newestAsked)
 	}
 	if !strings.Contains(logged.String(), "small batches") {
 		t.Errorf("no warning logged: %q", logged.String())
