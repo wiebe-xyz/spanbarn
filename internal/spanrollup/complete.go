@@ -59,11 +59,12 @@ const maxQuietBuckets = 32
 // across it would count short. Plan cannot see such a gap, because it knows
 // only where each tier starts and how far it was compacted.
 //
-// A 5-minute bucket in which no span arrived at all, which happens while a
-// deploy rolls the ingest pods, is empty in the spans table as well, so it is
-// quiet and counts as covered. Once retention has removed a window's raw
-// spans the rollups are the only record of it, and their buckets count as
-// covered too. arrivals may be nil, and every empty bucket is then a gap.
+// A stretch of buckets in which no span arrived at all is empty in the spans
+// table as well, whatever its length: a deploy rolling the ingest pods leaves
+// one bucket, an outage hours of them. It is quiet and counts as covered.
+// Once retention has removed a window's raw spans the rollups are the only
+// record of it, and their buckets count as covered too. arrivals may be nil,
+// and every empty bucket is then a gap.
 //
 // Buckets that start at or after open are not checked: the writer has not
 // flushed them yet.
@@ -77,39 +78,44 @@ func Complete(ctx context.Context, c BucketCounter, arrivals SpanArrivals, segs 
 }
 
 // segmentCovered reports whether every bucket of seg that starts before open
-// holds rows or, in the 5-minute tier, is quiet.
+// holds rows or is quiet. A bucket of a coarser tier is quiet when neither a
+// 5-minute row nor a raw span arrived in it.
 func segmentCovered(ctx context.Context, c BucketCounter, arrivals SpanArrivals, seg repository.SpanRollupSegment, open time.Time) (bool, error) {
-	want, end := bucketsBefore(seg, open)
+	if arrivals != nil && seg.Step != tier.Step5m {
+		arrivals = Arrivals(c, arrivals)
+	}
+	_, end := bucketsBefore(seg, open)
+	return runCovered(ctx, c, arrivals, repository.SpanRollupSegment{Step: seg.Step, From: seg.From, To: end})
+}
+
+// runCovered halves seg until a part holds rows in every bucket or in none,
+// and asks once about arrivals for each empty part. A long empty stretch then
+// costs a few lookups instead of one per bucket.
+func runCovered(ctx context.Context, c BucketCounter, arrivals SpanArrivals, seg repository.SpanRollupSegment) (bool, error) {
+	want, _ := bucketsBefore(seg, seg.To)
 	if want == 0 {
 		return true, nil
 	}
-	got, err := c.CountSpanRollupBuckets(ctx, seg.Step, seg.From, end)
+	got, err := c.CountSpanRollupBuckets(ctx, seg.Step, seg.From, seg.To)
 	if err != nil || got >= want {
 		return err == nil, err
 	}
-	if seg.Step != tier.Step5m || arrivals == nil || want-got > maxQuietBuckets {
+	if arrivals == nil {
 		return false, nil
 	}
-	return emptyBucketsQuiet(ctx, c, arrivals, repository.SpanRollupSegment{Step: seg.Step, From: seg.From, To: end})
-}
-
-// emptyBucketsQuiet reports whether no span arrived in any bucket of seg that
-// holds no rows.
-func emptyBucketsQuiet(ctx context.Context, c BucketCounter, arrivals SpanArrivals, seg repository.SpanRollupSegment) (bool, error) {
-	for b := seg.From; b.Before(seg.To); b = tier.NextBucket(b, seg.Step) {
-		next := tier.NextBucket(b, seg.Step)
-		n, err := c.CountSpanRollupBuckets(ctx, seg.Step, b, next)
-		if err != nil {
-			return false, err
-		}
-		if n > 0 {
-			continue
-		}
-		if arrived, err := arrivals.SpansIngestedBetween(ctx, b, next); err != nil || arrived {
-			return false, err
-		}
+	if got == 0 {
+		arrived, err := arrivals.SpansIngestedBetween(ctx, seg.From, seg.To)
+		return err == nil && !arrived, err
 	}
-	return true, nil
+	mid := seg.From
+	for range want / 2 {
+		mid = tier.NextBucket(mid, seg.Step)
+	}
+	ok, err := runCovered(ctx, c, arrivals, repository.SpanRollupSegment{Step: seg.Step, From: seg.From, To: mid})
+	if err != nil || !ok {
+		return false, err
+	}
+	return runCovered(ctx, c, arrivals, repository.SpanRollupSegment{Step: seg.Step, From: mid, To: seg.To})
 }
 
 // bucketsBefore counts the buckets of seg that start before open, and returns

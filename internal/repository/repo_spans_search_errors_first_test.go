@@ -116,3 +116,20 @@ func TestErrorsFirstListReadsIndexesInOrder(t *testing.T) {
 		})
 	}
 }
+
+// The newest list across all projects has no error predicate of its own, and
+// every index that leads with ingested_at is partial on has_error (#775).
+func TestNewestListAcrossProjectsReadsIndexesInOrder(t *testing.T) {
+	repo := setupTestDB(t)
+	where := " WHERE ingested_at >= ? AND ingested_at <= ?"
+	args := []any{"2026-01-01", "2026-01-02", "2026-01-01", "2026-01-02"}
+	plan := queryPlan(t, repo, newestSummaryQuery(where, 50, 0), args...)
+	for _, want := range []string{"USING INDEX idx_trace_summaries_error", "USING INDEX idx_trace_summaries_clean"} {
+		if !strings.Contains(plan, want) {
+			t.Errorf("plan lacks %q:\n%s", want, plan)
+		}
+	}
+	if strings.Contains(plan, "SCAN trace_summaries\n") {
+		t.Errorf("a group scans the table in no index order:\n%s", plan)
+	}
+}

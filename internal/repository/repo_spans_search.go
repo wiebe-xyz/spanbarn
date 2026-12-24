@@ -68,8 +68,12 @@ func (r *Repository) SearchTraceSummaries(ctx context.Context, f SpanFilter, min
 		FROM trace_summaries%s
 		ORDER BY ingested_at DESC
 		LIMIT %d OFFSET %d`, traceSummaryColumns, whereSQL, limit, f.Offset)
-	if f.SortErrorsFirst {
+	switch {
+	case f.SortErrorsFirst:
 		q = errorsFirstSummaryQuery(whereSQL, limit, f.Offset)
+		args = append(args, args...)
+	case f.ProjectID == 0 && f.Status == "":
+		q = newestSummaryQuery(whereSQL, limit, f.Offset)
 		args = append(args, args...)
 	}
 	// The driver interrupts a statement only up to its first row. MATERIALIZED
