@@ -197,8 +197,8 @@ importers:
   web:
     dependencies:
       '@funnelbarn/js':
-        specifier: file:./vendor/funnelbarn-js-1.1.0.tgz
-        version: file:web/vendor/funnelbarn-js-1.1.0.tgz
+        specifier: file:./vendor/funnelbarn-js-1.7.0.tgz
+        version: file:web/vendor/funnelbarn-js-1.7.0.tgz
       lucide-react:
         specifier: ^1.14.0
         version: 1.46.0(react@19.3.0)
@@ -362,10 +362,18 @@ packages:
       '@noble/hashes':
         optional: true
 
-  '@funnelbarn/js@file:web/vendor/funnelbarn-js-1.1.0.tgz':
-    resolution: {integrity: sha512-UOlTnZxlDlwD9rB/bdgmcG5/dkJws0q9uuVxtaMt2FzkC7EszXS3V4UqGU4YTrIvIR9afRV7absKlCus3L1JsQ==, tarball: file:web/vendor/funnelbarn-js-1.1.0.tgz}
-    version: 1.1.0
+  '@funnelbarn/js@file:web/vendor/funnelbarn-js-1.7.0.tgz':
+    resolution: {integrity: sha512-mueUZ97MLRqO4N4Kpz423qY/VPxRZvIgiIrWbKFVAMD4ZJWX5komK3ZqiG8+kSwT3gh2iFw3g53wONCaVbR9VQ==, tarball: file:web/vendor/funnelbarn-js-1.7.0.tgz}
+    version: 1.7.0
     engines: {node: '>=18.0.0'}
+    peerDependencies:
+      '@openfeature/core': ^1.12.0
+      '@openfeature/web-sdk': ^1.10.0
+    peerDependenciesMeta:
+      '@openfeature/core':
+        optional: true
+      '@openfeature/web-sdk':
+        optional: true
 
   '@jridgewell/resolve-uri@3.1.2':
     resolution: {integrity: sha512-bRISgCIjP20/tbWSPWMEi54QVPRZExkuD9lJL+UIxUKtwVJA8wW1Trb1jMs1RFXo1CBTNZ/5hpC9QvmKWdopKw==}
@@ -1956,7 +1964,7 @@ snapshots:
 
   '@exodus/bytes@1.15.1': {}
 
-  '@funnelbarn/js@file:web/vendor/funnelbarn-js-1.1.0.tgz':
+  '@funnelbarn/js@file:web/vendor/funnelbarn-js-1.7.0.tgz':
     dependencies:
       rrweb: 2.2.2
 

@@ -335,6 +335,9 @@ func (s *QueryService) WarmDashboard(ctx context.Context, now time.Time) error {
 	for _, env := range dashboardWarmEnvironments {
 		scoped := filter.WithEnvironmentScope(ctx, env)
 		for _, call := range s.dashboardLandingReads(q) {
+			if err := s.AwaitWarmRoom(ctx); err != nil {
+				return errors.Join(append(errs, err)...)
+			}
 			if err := call(scoped); err != nil {
 				errs = append(errs, err)
 			}
@@ -375,6 +378,9 @@ func (s *QueryService) WarmServices(ctx context.Context, now time.Time) error {
 	for _, w := range servicesWarmWindows {
 		from := now.Add(-w)
 		for _, win := range [][2]time.Time{{from, now}, {from.Add(-w), from}} {
+			if err := s.AwaitWarmRoom(ctx); err != nil {
+				return errors.Join(append(errs, err)...)
+			}
 			if _, err := s.ListServices(ctx, 0, win[0], win[1], true); err != nil {
 				errs = append(errs, fmt.Errorf("services %s: %w", w, err))
 			}

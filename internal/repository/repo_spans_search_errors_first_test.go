@@ -52,7 +52,7 @@ func TestErrorsFirstListMatchesTheFullOrdering(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f.Limit = 1000
-			want, err := repo.SearchTraceSummaries(f, 0)
+			want, err := repo.SearchTraceSummaries(t.Context(), f, 0)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -60,7 +60,7 @@ func TestErrorsFirstListMatchesTheFullOrdering(t *testing.T) {
 			for _, page := range []struct{ limit, offset int }{{10, 0}, {10, 10}, {7, 3}, {25, 20}, {50, 100}} {
 				p := f
 				p.SortErrorsFirst, p.Limit, p.Offset = true, page.limit, page.offset
-				got, err := repo.SearchTraceSummaries(p, 0)
+				got, err := repo.SearchTraceSummaries(t.Context(), p, 0)
 				if err != nil {
 					t.Fatalf("page %+v: %v", page, err)
 				}
@@ -114,5 +114,22 @@ func TestErrorsFirstListReadsIndexesInOrder(t *testing.T) {
 				t.Errorf("%d temp B-trees, want the one over the union:\n%s", n, plan)
 			}
 		})
+	}
+}
+
+// The newest list across all projects has no error predicate of its own, and
+// every index that leads with ingested_at is partial on has_error (#775).
+func TestNewestListAcrossProjectsReadsIndexesInOrder(t *testing.T) {
+	repo := setupTestDB(t)
+	where := " WHERE ingested_at >= ? AND ingested_at <= ?"
+	args := []any{"2026-01-01", "2026-01-02", "2026-01-01", "2026-01-02"}
+	plan := queryPlan(t, repo, newestSummaryQuery(where, 50, 0), args...)
+	for _, want := range []string{"USING INDEX idx_trace_summaries_error", "USING INDEX idx_trace_summaries_clean"} {
+		if !strings.Contains(plan, want) {
+			t.Errorf("plan lacks %q:\n%s", want, plan)
+		}
+	}
+	if strings.Contains(plan, "SCAN trace_summaries\n") {
+		t.Errorf("a group scans the table in no index order:\n%s", plan)
 	}
 }

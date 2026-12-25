@@ -45,7 +45,7 @@ func TestDeleteBoringRowsChecksEachRowAgain(t *testing.T) {
 	repo := setupTestDB(t)
 	insertBoringSpans(t, repo, 1, 3, time.Now().Add(-2*time.Hour).UTC())
 	now := time.Now().UTC()
-	ids, keys, err := repo.boringVictims(context.Background(), now)
+	ids, keys, err := repo.boringVictims(context.Background(), now, boringExpiryChunk)
 	if err != nil {
 		t.Fatal(err)
 	}

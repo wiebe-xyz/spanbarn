@@ -84,6 +84,11 @@ type Repository struct {
 	writers          [engine.NumFamilies]*sql.DB
 	schedulers       [engine.NumFamilies]*writescheduler.Scheduler
 	deleteBatchYield time.Duration
+	// spanExpiryJob and summaryExpiryJob size the boring expiry's delete jobs,
+	// spanAgedJob those of DeleteSpansByMaxID.
+	spanExpiryJob    *jobSize
+	summaryExpiryJob *jobSize
+	spanAgedJob      *jobSize
 	// shards, when set, takes the inserts of the families it shards.
 	shards *engine.ShardManager
 	// shardReaders, when set, serves the reads of every family with shards.
@@ -117,6 +122,7 @@ func NewRepository(db *sql.DB) *Repository {
 		db: db, queryTimeout: DefaultQueryTimeout, attrKeys: &attrKeyStore{},
 		logTrim: newLogTrimCursors(), errorSampleTrim: newLogTrimCursors(),
 		traceSummaryTrim: newLogTrimCursors(), traceSummaryErrorTrim: newLogTrimCursors(),
+		spanExpiryJob: &jobSize{}, summaryExpiryJob: &jobSize{}, spanAgedJob: &jobSize{},
 	}
 }
 
@@ -139,13 +145,20 @@ func (r *Repository) queryContext() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), r.queryTimeout)
 }
 
-// readContext bounds a read by ctx. A ctx that carries a deadline keeps it, so
-// a background caller such as the dashboard warmer can grant a longer budget
-// than the per-query timeout. A ctx without one gets the per-query timeout, the
-// cap an interactive request has always had.
+// maxReadHold is the longest one read may run when its caller brought a longer
+// deadline. A read holds a WAL snapshot while it runs, so it also bounds how long
+// a background read keeps the checkpoint from truncating. The dashboard warmer
+// has five minutes for all its reads, and one heatmap read of over three minutes
+// grew the write-ahead log past the size that pauses the flush.
+const maxReadHold = time.Minute
+
+// readContext bounds a read by ctx. A ctx that carries a deadline keeps it up to
+// maxReadHold, so a background caller such as the dashboard warmer can grant a
+// longer budget than the per-query timeout. A ctx without one gets the per-query
+// timeout, the cap an interactive request has always had.
 func (r *Repository) readContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	if _, ok := ctx.Deadline(); ok {
-		return context.WithCancel(ctx)
+		return context.WithTimeout(ctx, maxReadHold)
 	}
 	return context.WithTimeout(ctx, r.queryTimeout)
 }

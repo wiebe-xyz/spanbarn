@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"log/slog"
+	"time"
 
 	"go.opentelemetry.io/otel"
 
@@ -50,6 +51,9 @@ type QueryService struct {
 	rollupReads    SpanRollupReads
 	rollupCoverage spanRollupCoverage
 	edgeCoverage   spanRollupCoverage
+
+	warmHold func(context.Context) bool // see warm_standdown.go
+	warmPoll time.Duration              // 0 means warmHoldPoll
 }
 
 // NewQueryService creates a new QueryService. ratioLookup is used to read the

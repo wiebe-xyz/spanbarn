@@ -15,7 +15,10 @@ type SettingsReader interface {
 }
 
 // CachedRatioLookup reads sample ratios from the settings table and caches
-// them for cacheTTL to avoid hammering the DB on every trace decision.
+// them for cacheTTL to avoid hammering the DB on every trace decision. An
+// expired value is served as it is while a background read replaces it, so only
+// the first read of a key makes its caller wait. At most maxSettingReads reads
+// run at once.
 //
 // Settings keys (all optional):
 //
@@ -31,12 +34,16 @@ type CachedRatioLookup struct {
 
 	mu      sync.Mutex
 	entries map[string]cachedEntry
+	reads   chan struct{} // one slot per settings read in flight
 }
 
 type cachedEntry struct {
-	value     int
-	expiresAt time.Time
+	value      int
+	expiresAt  time.Time
+	refreshing bool
 }
+
+const maxSettingReads = 2
 
 // NewCachedRatioLookup creates a lookup backed by the given settings reader.
 func NewCachedRatioLookup(repo SettingsReader, cacheTTL time.Duration) *CachedRatioLookup {
@@ -44,6 +51,7 @@ func NewCachedRatioLookup(repo SettingsReader, cacheTTL time.Duration) *CachedRa
 		repo:     repo,
 		cacheTTL: cacheTTL,
 		entries:  make(map[string]cachedEntry),
+		reads:    make(chan struct{}, maxSettingReads),
 	}
 }
 
@@ -87,22 +95,39 @@ func SlowThresholdKey(projectID int64, operation string) string {
 func (c *CachedRatioLookup) get(key string) int {
 	c.mu.Lock()
 	entry, ok := c.entries[key]
-	now := time.Now()
+	// A refresh that finds no free slot is left to a later caller.
+	if ok && !entry.refreshing && !time.Now().Before(entry.expiresAt) {
+		select {
+		case c.reads <- struct{}{}:
+			entry.refreshing = true
+			c.entries[key] = entry
+			go c.load(key, entry.value)
+		default:
+		}
+	}
 	c.mu.Unlock()
 
-	if ok && now.Before(entry.expiresAt) {
+	if ok {
 		return entry.value
 	}
+	c.reads <- struct{}{}
+	return c.load(key, 0)
+}
+
+// load reads key, caches it and frees the read slot the caller took. A failed
+// read keeps last.
+func (c *CachedRatioLookup) load(key string, last int) int {
+	defer func() { <-c.reads }()
 
 	val := 0
-	if s, err := c.repo.GetSetting(key); err == nil && s != "" {
-		if n, err := strconv.Atoi(s); err == nil {
-			val = n
-		}
+	if s, err := c.repo.GetSetting(key); err != nil {
+		val = last
+	} else if n, err := strconv.Atoi(s); err == nil {
+		val = n
 	}
 
 	c.mu.Lock()
-	c.entries[key] = cachedEntry{value: val, expiresAt: now.Add(c.cacheTTL)}
+	c.entries[key] = cachedEntry{value: val, expiresAt: time.Now().Add(c.cacheTTL)}
 	c.mu.Unlock()
 	return val
 }

@@ -33,7 +33,7 @@ type recordingSearch struct {
 	reads chan repository.SpanFilter
 }
 
-func (r recordingSearch) SearchTraceSummaries(f repository.SpanFilter, _ int) ([]repository.TraceSummaryRow, error) {
+func (r recordingSearch) SearchTraceSummaries(_ context.Context, f repository.SpanFilter, _ int) ([]repository.TraceSummaryRow, error) {
 	r.reads <- f
 	return nil, nil
 }

@@ -160,7 +160,7 @@ func TestCommitStagingTracePartMovesNamedRowsOnly(t *testing.T) {
 	if n, _ := repo.CountStagingRows(ctx); n != 0 {
 		t.Fatalf("last part left %d staged rows, want 0", n)
 	}
-	rows, err := repo.SearchTraceSummaries(SpanFilter{ProjectID: 1}, 0)
+	rows, err := repo.SearchTraceSummaries(t.Context(), SpanFilter{ProjectID: 1}, 0)
 	if err != nil {
 		t.Fatalf("search: %v", err)
 	}

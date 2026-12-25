@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"context"
 	"testing"
 	"time"
 )
@@ -44,7 +45,7 @@ func TestCountSpansOlderThanMatchesDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	before, err := repo.CountSpansOlderThan(time.Now().UTC().Add(-time.Hour))
+	before, err := repo.CountSpansOlderThan(t.Context(), time.Now().UTC().Add(-time.Hour), 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,14 +54,21 @@ func TestCountSpansOlderThanMatchesDelete(t *testing.T) {
 	}
 
 	cutoff := time.Now().UTC().Add(time.Hour)
-	n, err := repo.CountSpansOlderThan(cutoff)
+	capped, err := repo.CountSpansOlderThan(t.Context(), cutoff, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if capped != 1 {
+		t.Fatalf("counted %d spans with a limit of 1", capped)
+	}
+	n, err := repo.CountSpansOlderThan(t.Context(), cutoff, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if n != 2 {
 		t.Fatalf("counted %d spans, want 2", n)
 	}
-	deleted, err := repo.DeleteSpansOlderThan(cutoff)
+	deleted, err := repo.DeleteSpansOlderThan(context.Background(), cutoff)
 	if err != nil {
 		t.Fatal(err)
 	}

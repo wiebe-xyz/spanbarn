@@ -11,7 +11,7 @@ import (
 // summaryIDs returns the listed traces of project 1 with their spansAvailable flag.
 func summaryIDs(t *testing.T, repo *Repository) map[string]bool {
 	t.Helper()
-	rows, err := repo.SearchTraceSummaries(SpanFilter{ProjectID: 1}, 0)
+	rows, err := repo.SearchTraceSummaries(t.Context(), SpanFilter{ProjectID: 1}, 0)
 	if err != nil {
 		t.Fatalf("search: %v", err)
 	}

@@ -167,6 +167,7 @@ func newStagingFlusher(cfg config.Config, queryRepo, repo *repository.Repository
 			}
 			return space.UsedFraction(), true
 		},
+		WALBytes: walBytesReader(repo, cfg.Storage.DBPath),
 	}, logger)
 	flusher.SetAccumulator(acc)
 	flusher.SetBoringPolicy(policy)

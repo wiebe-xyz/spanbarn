@@ -36,6 +36,7 @@ func TestCheckpointTimesLogOnlySlowCheckpoints(t *testing.T) {
 // TestCheckpointTimesCoverEveryPhase checks that a periodic checkpoint reports
 // the time of each attempt's backfill and TRUNCATE.
 func TestCheckpointTimesCoverEveryPhase(t *testing.T) {
+	shortOfRoom(t)
 	discard := slog.New(slog.NewTextHandler(io.Discard, nil))
 	db, err := NewDB(filepath.Join(t.TempDir(), "cp.db"))
 	if err != nil {
@@ -126,5 +127,56 @@ func TestVacuumLetsAWriteRunBetweenSteps(t *testing.T) {
 	db.vacuumInSteps(ctx, func() {})
 	if left := freelist(); left != 0 {
 		t.Fatalf("freelist after the second run = %d, want 0", left)
+	}
+}
+
+// shortOfRoom makes the volume read as nearly full, so a checkpoint vacuums
+// whatever the host's disk holds.
+func shortOfRoom(t *testing.T) { setVolumeFreeShare(t, 0.05) }
+
+func setVolumeFreeShare(t *testing.T, share float64) {
+	t.Helper()
+	was := volumeFreeShare
+	volumeFreeShare = func(string) (float64, bool) { return share, true }
+	t.Cleanup(func() { volumeFreeShare = was })
+}
+
+// A checkpoint leaves freed pages in the file while the volume has room (#780),
+// and returns them when it is short.
+func TestCheckpointVacuumsOnlyWhenTheVolumeIsShort(t *testing.T) {
+	ctx := context.Background()
+	db, err := NewDB(filepath.Join(t.TempDir(), "v.db"))
+	if err != nil {
+		t.Fatalf("NewDB: %v", err)
+	}
+	t.Cleanup(func() { db.Close() })
+	for _, q := range []string{
+		"PRAGMA auto_vacuum = INCREMENTAL", "VACUUM", "CREATE TABLE junk (b BLOB)",
+		"WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < 200) INSERT INTO junk SELECT zeroblob(4000) FROM n",
+		"DELETE FROM junk",
+	} {
+		if _, err := db.ExecContext(ctx, q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	freelist := func() (n int) {
+		if err := db.QueryRowContext(ctx, "PRAGMA main.freelist_count").Scan(&n); err != nil {
+			t.Fatalf("freelist_count: %v", err)
+		}
+		return n
+	}
+	free := freelist()
+	if free == 0 {
+		t.Fatal("no freed pages to test with")
+	}
+	setVolumeFreeShare(t, 0.6)
+	db.vacuumFreed(ctx, &checkpointTimes{})
+	if got := freelist(); got != free {
+		t.Fatalf("freelist with room on the volume = %d, want %d left alone", got, free)
+	}
+	setVolumeFreeShare(t, 0.1)
+	db.vacuumFreed(ctx, &checkpointTimes{})
+	if got := freelist(); got != 0 {
+		t.Fatalf("freelist on a short volume = %d, want 0", got)
 	}
 }

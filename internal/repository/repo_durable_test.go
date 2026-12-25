@@ -92,7 +92,7 @@ func TestDurableSummaryKeptUntilErrorCutoff(t *testing.T) {
 
 	summaries := func() map[string]bool {
 		t.Helper()
-		rows, err := repo.SearchTraceSummaries(SpanFilter{ProjectID: 1}, 0)
+		rows, err := repo.SearchTraceSummaries(t.Context(), SpanFilter{ProjectID: 1}, 0)
 		if err != nil {
 			t.Fatalf("search: %v", err)
 		}

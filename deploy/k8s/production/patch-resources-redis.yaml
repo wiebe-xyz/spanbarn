@@ -1,0 +1,22 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: spanbarn-redis
+spec:
+  template:
+    metadata:
+      labels:
+        # Keeps the CPU request from being rewritten (k3s-infra#79).
+        resources.wiebe.xyz/keep-requests: "allow"
+    spec:
+      containers:
+        - name: redis
+          # 2026-12-24: at the base 100m limit the cache was throttled in 23%
+          # of its CPU periods.
+          resources:
+            requests:
+              cpu: 100m
+              memory: 32Mi
+            limits:
+              cpu: "1"
+              memory: 96Mi

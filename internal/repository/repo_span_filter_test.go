@@ -4,6 +4,7 @@ import (
 	"errors"
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -109,7 +110,7 @@ func TestFilterRequiresTimeRange(t *testing.T) {
 	if _, err := repo.QuerySpans(SpanFilter{ProjectID: 1, Expr: expr}); !errors.Is(err, filter.ErrInvalid) {
 		t.Fatalf("QuerySpans err = %v, want ErrInvalid", err)
 	}
-	if _, err := repo.SearchTraceSummaries(SpanFilter{ProjectID: 1, Expr: expr}, 0); !errors.Is(err, filter.ErrInvalid) {
+	if _, err := repo.SearchTraceSummaries(t.Context(), SpanFilter{ProjectID: 1, Expr: expr}, 0); !errors.Is(err, filter.ErrInvalid) {
 		t.Fatalf("SearchTraceSummaries err = %v, want ErrInvalid", err)
 	}
 }
@@ -121,7 +122,7 @@ func TestSearchTraceSummariesFilterModel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rows, err := repo.SearchTraceSummaries(SpanFilter{
+	rows, err := repo.SearchTraceSummaries(t.Context(), SpanFilter{
 		ProjectID: 1, Expr: expr, From: time.Now().UTC().Add(-time.Hour), Limit: 50,
 	}, 0)
 	if err != nil {
@@ -215,6 +216,51 @@ func TestMigration036BackfillsSavedQueryFilters(t *testing.T) {
 		}
 		if got, want := filter.Marshal(expr), filter.Marshal(filter.FromLegacy("web", "GET /x", "error", 2500)); got != want {
 			t.Fatalf("migrated %s, want %s", got, want)
+		}
+	}
+}
+
+// The web app asks for production by default, which the list answers per trace
+// instead of from the ids of every matching span in the window.
+func TestSearchTraceSummariesProductionEnvironment(t *testing.T) {
+	repo := setupTestDB(t)
+	if err := repo.InsertSpans([]Span{
+		filterSpan("bare", "s1", "GET /a", "web", "server", `{}`, 100),
+		filterSpan("prod", "s2", "GET /b", "web", "server", `{"deployment.environment":"production"}`, 100),
+		filterSpan("stag", "s3", "GET /c", "web", "server", `{"deployment.environment":"staging"}`, 100),
+	}); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+	node, _ := filter.EnvironmentNode(filter.ProductionEnvironment)
+	expr, _ := filter.Conjoin(nil, []filter.Node{node})
+	f := SpanFilter{Expr: expr, From: time.Now().UTC().Add(-time.Hour), Limit: 50}
+	if !f.onlyProductionEnvironment() {
+		t.Fatal("the production condition alone was not recognised")
+	}
+	for name, projectID := range map[string]int64{"all projects": 0, "one project": 1} {
+		p := f
+		p.ProjectID = projectID
+		rows, err := repo.SearchTraceSummaries(t.Context(), p, 0)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		var ids []string
+		for _, r := range rows {
+			ids = append(ids, r.TraceID)
+		}
+		sort.Strings(ids)
+		if want := []string{"bare", "prod"}; !reflect.DeepEqual(ids, want) {
+			t.Errorf("%s: traces = %v, want %v", name, ids, want)
+		}
+	}
+	where, args, err := f.traceSummaryWhere(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := queryPlan(t, repo, newestSummaryQuery(" WHERE "+strings.Join(where, " AND "), 50, 0), append(args, args...)...)
+	for _, want := range []string{"USING INDEX idx_trace_summaries_clean", "trace_id=?"} {
+		if !strings.Contains(plan, want) {
+			t.Errorf("plan lacks %q, so the environment is not looked up per listed trace:\n%s", want, plan)
 		}
 	}
 }

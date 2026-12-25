@@ -2,6 +2,8 @@ package retention
 
 import (
 	"context"
+
+	"github.com/wiebe-xyz/spanbarn/internal/repository/engine"
 )
 
 // Tier is how much disk pressure the database is under. Retention windows are
@@ -122,6 +124,16 @@ func (t Tier) Apply(cfg Config) Config {
 	return cfg
 }
 
+// readTier reads the volume and returns its space, used share and tier. A read
+// that fails keeps last.
+func (w *RetentionWorker) readTier(ctx context.Context, cfg Config, last engine.Space) (engine.Space, float64, Tier) {
+	if fresh, err := w.phases.space.DBSpace(ctx, cfg.DBPath); err == nil && fresh.Measured() {
+		last = fresh
+	}
+	used := last.UsedFraction()
+	return last, used, TierFor(used, cfg.Watermarks)
+}
+
 // applyDiskPressure samples the volume and shortens cfg's raw-telemetry windows
 // if the disk is filling. Returns cfg unchanged when space cannot be measured,
 // when pressure checking is disabled, or when the tier is normal.
@@ -184,8 +196,14 @@ func (w *RetentionWorker) applyDiskPressure(ctx context.Context, cfg Config) Con
 		// Same reasoning as the probe above: eviction aborts on shutdown, and
 		// that is not a failure worth reporting. A genuine reclaim failure —
 		// the disk is full and we could not dig out — still surfaces loudly.
-		if err := w.reclaimToTarget(ctx, cfg, space); err != nil && ctx.Err() == nil {
+		if err := w.reclaimToTarget(ctx, cfg); err != nil && ctx.Err() == nil {
 			w.logger.Error("retention: emergency reclaim failed", "error", err)
+		}
+		// Eviction takes minutes and the volume can be grown meanwhile. The
+		// windows below shorten on what it reads now.
+		if space, used, tier = w.readTier(ctx, cfg, space); tier == TierNormal {
+			w.pressured.Store(false)
+			return cfg
 		}
 	}
 

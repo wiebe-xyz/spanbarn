@@ -166,7 +166,7 @@ func TestSearchTraceSummariesFilters(t *testing.T) {
 	ids := func(f SpanFilter, minSpans int) map[string]bool {
 		t.Helper()
 		f.ProjectID = 1
-		rows, err := repo.SearchTraceSummaries(f, minSpans)
+		rows, err := repo.SearchTraceSummaries(t.Context(), f, minSpans)
 		if err != nil {
 			t.Fatalf("SearchTraceSummaries(%+v): %v", f, err)
 		}
@@ -207,7 +207,7 @@ func TestSearchTraceSummariesFilters(t *testing.T) {
 		}
 	}
 
-	rows, err := repo.SearchTraceSummaries(SpanFilter{ProjectID: 1, SortErrorsFirst: true, Limit: 1}, 0)
+	rows, err := repo.SearchTraceSummaries(t.Context(), SpanFilter{ProjectID: 1, SortErrorsFirst: true, Limit: 1}, 0)
 	if err != nil || len(rows) != 1 || rows[0].TraceID != "t2" {
 		t.Errorf("errors-first limit 1 = %+v, err=%v", rows, err)
 	}

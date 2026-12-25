@@ -24,12 +24,18 @@ type mockStagingRepo struct {
 	commits         int
 	failCommit      int // the 1-based commit call that fails; 0 never fails
 	parts           []partCommit
+	newestAsked     int
 }
 
 // partCommit records one CommitStagingTracePart call.
 type partCommit struct {
 	staged, interesting int
 	refresh             bool
+}
+
+func (m *mockStagingRepo) ReadyNewestStagingTraceIDs(ctx context.Context, c time.Time, n int) ([]string, error) {
+	m.newestAsked++
+	return m.ReadyStagingTraceIDs(ctx, c, n)
 }
 
 func (m *mockStagingRepo) ReadyStagingTraceIDs(_ context.Context, _ time.Time, _ int) ([]string, error) {
@@ -59,6 +65,10 @@ func (m *mockStagingRepo) CommitStagingTracePart(_ context.Context, key reposito
 	m.parts = append(m.parts, partCommit{len(stagedIDs), len(interesting), refresh})
 	return nil
 }
+func (m *mockStagingRepo) NewestSummaryIngestedAt(_ context.Context) (time.Time, error) {
+	return time.Now().Add(-3 * time.Minute), nil
+}
+
 func (m *mockStagingRepo) OldestStagingIngestedAt(_ context.Context) (time.Time, error) {
 	return m.oldest, nil
 }

@@ -18,11 +18,15 @@ import (
 // self-inflicted "wedge" the goroutine dump revealed.
 type StagingReader interface {
 	ReadyStagingTraceIDs(ctx context.Context, cutoff time.Time, limit int) ([]string, error)
+	ReadyNewestStagingTraceIDs(ctx context.Context, cutoff time.Time, limit int) ([]string, error)
 	GetStagingSpansByTraceIDs(ctx context.Context, traceIDs []string) ([]repository.Span, error)
 	CountStagingRows(ctx context.Context) (int64, error)
 	// OldestStagingIngestedAt is the ingest time of the oldest staged row, zero
 	// when staging is empty. It reads one row from the head of the table.
 	OldestStagingIngestedAt(ctx context.Context) (time.Time, error)
+	// NewestSummaryIngestedAt is the ingest time of the newest trace in trace
+	// search, zero when there is none.
+	NewestSummaryIngestedAt(ctx context.Context) (time.Time, error)
 }
 
 // StagingRepository is the flusher's WRITE access (routes through the write
@@ -43,7 +47,12 @@ type StagingFlusherConfig struct {
 	// DiskUsed reads how full the volume is, 0 to 1. Nil means the age backstop
 	// always runs. Unprocessed rows are spans nobody has stored yet, so a
 	// volume with room keeps them for the flush to catch up on.
-	DiskUsed        func(ctx context.Context) (float64, bool)
+	DiskUsed func(ctx context.Context) (float64, bool)
+	// WALBytes reads the size of the write-ahead log files. At PauseAtWALBytes
+	// the flush waits for a checkpoint to truncate them. Nil disables the gate.
+	WALBytes        func(ctx context.Context) (int64, bool)
+	PauseAtWALBytes int64         // default DefaultPauseAtWALBytes
+	MaxWALPause     time.Duration // default DefaultMaxWALPause
 	DropAtDiskUsed  float64       // volume fraction at which rows past MaxAge are dropped (default 0.90)
 	BatchTraces     int           // max ready traces processed per flush transaction
 	SlowThresholdUs int64         // classification: spans slower than this make a trace interesting
@@ -64,13 +73,15 @@ type StagingFlusher struct {
 	cfg          StagingFlusherConfig
 	logger       *slog.Logger
 
-	flushedRows  atomic.Int64 // staged rows moved out of staging, cumulative
-	storedRows   atomic.Int64 // of those, spans stored in the indexed table
-	lastRate     time.Time    // when the flush rate was last logged
-	lastFlushed  int64
-	lastStored   int64
-	oldestAgeSec atomic.Int64 // age of the oldest staged row at the last GC pass
-	lastBacklog  time.Time    // when the backlog alert last logged
+	flushedRows    atomic.Int64 // staged rows moved out of staging, cumulative
+	storedRows     atomic.Int64 // of those, spans stored in the indexed table
+	lastRate       time.Time    // when the flush rate was last logged
+	lastFlushed    int64
+	lastStored     int64
+	oldestAgeSec   atomic.Int64 // age of the oldest staged row at the last GC pass
+	lastBacklog    time.Time    // when the backlog alert last logged
+	lastWALPause   time.Time    // when the WAL pause last logged
+	walPausedSince time.Time    // when the log first read over the limit, zero under it
 }
 
 // NewStagingFlusher creates a flusher. reader MUST be the read-only connection so
@@ -94,6 +105,12 @@ func NewStagingFlusher(reader StagingReader, repo StagingRepository, cfg Staging
 	}
 	if cfg.DropAtDiskUsed <= 0 {
 		cfg.DropAtDiskUsed = 0.90
+	}
+	if cfg.PauseAtWALBytes <= 0 {
+		cfg.PauseAtWALBytes = DefaultPauseAtWALBytes
+	}
+	if cfg.MaxWALPause <= 0 {
+		cfg.MaxWALPause = DefaultMaxWALPause
 	}
 	if cfg.BatchTraces <= 0 {
 		cfg.BatchTraces = 200
@@ -129,21 +146,8 @@ func (f *StagingFlusher) flushLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			// Process ready traces, but cap iterations per tick so the flush
-			// yields the single connection back to staging inserts and returns
-			// to the ticker regularly instead of monopolizing the loop.
-			for i := 0; i < maxFlushIterationsPerTick; i++ {
-				n, err := f.flushOnce(ctx)
-				if err != nil {
-					if ctx.Err() != nil {
-						return
-					}
-					f.logger.Error("staging flush error", "error", err)
-					break
-				}
-				if n < f.cfg.BatchTraces {
-					break // caught up
-				}
+			if !f.flushTick(ctx) {
+				return
 			}
 		}
 	}
@@ -165,8 +169,13 @@ func (f *StagingFlusher) gcLoop(ctx context.Context) {
 // flushOnce processes up to BatchTraces ready traces and returns how many it
 // handled (0 means nothing was ready).
 func (f *StagingFlusher) flushOnce(ctx context.Context) (int, error) {
+	return f.flushFrom(ctx, f.reader.ReadyStagingTraceIDs)
+}
+
+// flushFrom is flushOnce over the ready traces that pick returns.
+func (f *StagingFlusher) flushFrom(ctx context.Context, pick func(context.Context, time.Time, int) ([]string, error)) (int, error) {
 	cutoff := time.Now().Add(-f.cfg.Window)
-	traceIDs, err := f.reader.ReadyStagingTraceIDs(ctx, cutoff, f.cfg.BatchTraces)
+	traceIDs, err := pick(ctx, cutoff, f.cfg.BatchTraces)
 	if err != nil {
 		return 0, err
 	}
@@ -229,7 +238,7 @@ func (f *StagingFlusher) gcOnce(ctx context.Context) {
 		}
 		f.oldestAgeSec.Store(int64(age.Seconds()))
 		attrs = append(attrs, "oldest_age_s", int64(age.Seconds()))
-		f.alertBacklog(age, n)
+		f.alertBacklog(ctx, age, n)
 	}
 	attrs = append(attrs, f.flushRate()...)
 	f.logger.Info("staging depth", attrs...)
@@ -249,16 +258,22 @@ const (
 )
 
 // alertBacklog logs an ERROR when the oldest staged span has waited longer than
-// BacklogAlertAfter: nothing ingested in that time has reached trace search. On
+// BacklogAlertAfter: its spans are missing from trace search. The line says how
+// old the newest searchable trace is and how many rows wait, because the flush
+// also takes the newest rows, so search can be current while old spans wait. On
 // 2026-12-23 search showed nothing newer than 15:48 UTC for six hours and
 // nothing said so.
-func (f *StagingFlusher) alertBacklog(age time.Duration, rows int64) {
+func (f *StagingFlusher) alertBacklog(ctx context.Context, age time.Duration, rows int64) {
 	if age < BacklogAlertAfter || time.Since(f.lastBacklog) < backlogAlertInterval {
 		return
 	}
 	f.lastBacklog = time.Now()
-	f.logger.Error("staging backlog: the oldest unprocessed span is older than the alert limit, trace search shows nothing newer than it",
-		"oldest_age_min", int(age.Minutes()), "limit_min", int(BacklogAlertAfter.Minutes()), "rows", rows)
+	attrs := []any{"rows_waiting", rows, "oldest_waiting_min", int(age.Minutes()),
+		"limit_min", int(BacklogAlertAfter.Minutes())}
+	if newest, err := f.reader.NewestSummaryIngestedAt(ctx); err == nil && !newest.IsZero() {
+		attrs = append(attrs, "newest_searchable_age_min", int(time.Since(newest).Minutes()))
+	}
+	f.logger.Error("staging backlog: spans older than the alert limit are not in trace search yet", attrs...)
 }
 
 // FlushedRows is the staged rows the flush has moved out of staging since start.

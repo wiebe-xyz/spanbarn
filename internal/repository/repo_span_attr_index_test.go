@@ -45,7 +45,7 @@ func attrSearch(t *testing.T, repo *Repository, f SpanFilter) []string {
 	t.Helper()
 	f.ProjectID = 1
 	f.AttrKey = "visit_id"
-	rows, err := repo.SearchTraceSummaries(f, 0)
+	rows, err := repo.SearchTraceSummaries(t.Context(), f, 0)
 	if err != nil {
 		t.Fatalf("search: %v", err)
 	}
@@ -80,11 +80,11 @@ func TestAttrIndexFindsTracesByAllowListedKey(t *testing.T) {
 func TestAttrIndexRefusesAKeyOffTheAllowList(t *testing.T) {
 	repo := setupTestDB(t)
 	repo.SetSpanAttrIndexKeys(map[int64][]string{1: {"visit_id"}})
-	_, err := repo.SearchTraceSummaries(SpanFilter{ProjectID: 1, AttrKey: "session", AttrValue: "x"}, 0)
+	_, err := repo.SearchTraceSummaries(t.Context(), SpanFilter{ProjectID: 1, AttrKey: "session", AttrValue: "x"}, 0)
 	if !errors.Is(err, ErrAttrNotIndexed) {
 		t.Fatalf("err = %v, want ErrAttrNotIndexed", err)
 	}
-	_, err = repo.SearchTraceSummaries(SpanFilter{AttrKey: "visit_id", AttrValue: "x"}, 0)
+	_, err = repo.SearchTraceSummaries(t.Context(), SpanFilter{AttrKey: "visit_id", AttrValue: "x"}, 0)
 	if err == nil {
 		t.Fatal("a search without a project must fail")
 	}

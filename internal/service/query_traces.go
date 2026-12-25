@@ -48,7 +48,7 @@ func (s *QueryService) SearchTraces(ctx context.Context, filter TraceSearchFilte
 	sf.Limit = limit
 	sf.Offset = filter.Offset
 
-	rows, err := s.traces.SearchTraceSummaries(sf, filter.MinSpans)
+	rows, err := s.traces.SearchTraceSummaries(ctx, sf, filter.MinSpans)
 	if err != nil {
 		return nil, err
 	}

@@ -48,6 +48,7 @@ func openReadSide(cfg config.Config, writeQueue *queue.RedisQueue, logger *slog.
 	applySpanRollupReads(query, cfg)
 	queryCache := newQueryCache(cfg, logger, false)
 	query.SetCache(queryCache)
+	query.SetWarmHold(walOverFlushPause(repo, cfg.Storage.DBPath))
 	return readSide{
 		db:       db,
 		repo:     repo,

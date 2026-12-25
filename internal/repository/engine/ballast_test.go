@@ -78,8 +78,8 @@ func TestBallastRelease(t *testing.T) {
 	if freed != size {
 		t.Errorf("freed = %d, want %d", freed, size)
 	}
-	if _, err := os.Stat(b.Path()); !os.IsNotExist(err) {
-		t.Error("ballast file still present after Release")
+	if info, err := os.Stat(b.Path()); err != nil || info.Size() != 0 {
+		t.Errorf("ballast after Release = %v, %v; want an empty file", info, err)
 	}
 	if b.Present() {
 		t.Error("Present() = true after Release")
@@ -101,6 +101,31 @@ func TestBallastRelease(t *testing.T) {
 	}
 	if !b.Present() {
 		t.Error("ballast not restored")
+	}
+}
+
+// TestBallastReleaseInRootOwnedDir reproduces production: the data directory
+// is not writable by the pod user, who owns only the ballast file. Unlinking
+// fails there ("permission denied"), so Release must truncate.
+func TestBallastReleaseInRootOwnedDir(t *testing.T) {
+	dir := t.TempDir()
+	b := NewBallast(filepath.Join(dir, "spanbarn.db"), 1<<20)
+	if err := b.Ensure(); err != nil {
+		t.Fatalf("Ensure: %v", err)
+	}
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	if os.Getuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+	freed, err := b.Release()
+	if err != nil {
+		t.Fatalf("Release in a read-only directory: %v", err)
+	}
+	if freed != 1<<20 {
+		t.Errorf("freed = %d, want %d", freed, 1<<20)
 	}
 }
 
