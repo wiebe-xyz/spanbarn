@@ -103,3 +103,37 @@ func TestBucketsFor(t *testing.T) {
 		}
 	}
 }
+
+// gaugeIn is gaugeAt for a series that carries a deployment.environment label.
+func gaugeIn(env string, age time.Duration, v float64) repository.MetricRollup {
+	r := gaugeAt(age, v)
+	r.Attributes = `{"deployment.environment":"` + env + `"}`
+	return r
+}
+
+// TestMetricThresholdReadsOnlyItsOwnEnvironment is #773: a staging alert fired
+// on production data, so each breach mailed once per environment.
+func TestMetricThresholdReadsOnlyItsOwnEnvironment(t *testing.T) {
+	const m = time.Minute
+	breachInProduction := []repository.MetricRollup{gaugeIn("production", 5*m, 250), gaugeIn("staging", 5*m, 0)}
+	cases := []struct {
+		name string
+		env  string
+		rows []repository.MetricRollup
+		want int
+	}{
+		{"production alert sees the production breach", "production", breachInProduction, 1},
+		{"staging alert ignores a production breach", "staging", breachInProduction, 0},
+		{"staging alert fires on its own breach", "staging", []repository.MetricRollup{gaugeIn("staging", 5*m, 250)}, 1},
+		{"no environment reads all", "", breachInProduction, 1},
+		{"production also reads series without the label", "production", []repository.MetricRollup{gaugeAt(5*m, 250)}, 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rule := repository.Alert{Environment: tc.env, Threshold: 100, CooldownMinutes: 30}
+			if got := firedAt(t, rule, metricNow, tc.rows...); got != tc.want {
+				t.Fatalf("notifications = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}

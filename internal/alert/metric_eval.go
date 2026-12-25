@@ -49,7 +49,10 @@ func (e *Evaluator) evaluateMetricAlert(ctx context.Context, a repository.Alert,
 		From:       from,
 		To:         now,
 		Attributes: parseLabelFilters(a.LabelFilters),
-		Limit:      metricRowCap,
+		// An alert with an environment reads that environment only. Without
+		// it a staging alert fired on production series (2026-12-22, #773).
+		Environment: a.Environment,
+		Limit:       metricRowCap,
 	})
 	if err != nil {
 		return fmt.Errorf("query metric rollups: %w", err)
