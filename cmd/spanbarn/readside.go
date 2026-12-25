@@ -40,6 +40,7 @@ func openReadSide(cfg config.Config, writeQueue *queue.RedisQueue, logger *slog.
 		return readSide{}, fmt.Errorf("open read-only database: %w", err)
 	}
 	repo := repository.NewReadOnlyRepository(db.DB)
+	applySpanAttrIndex(repo, cfg, logger)
 	if cfg.Tuning.QueryTimeoutSeconds > 0 {
 		repo.SetQueryTimeout(time.Duration(cfg.Tuning.QueryTimeoutSeconds) * time.Second)
 	}

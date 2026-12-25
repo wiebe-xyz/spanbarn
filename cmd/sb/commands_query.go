@@ -81,6 +81,7 @@ func cmdTraces(args []string) error {
 	minDur := fs.Int64("min-duration-us", 0, "minimum trace duration (µs)")
 	rootOnly := fs.Bool("root-only", false, "only return root spans")
 	limit := fs.Int("limit", 50, "max traces (<=200)")
+	attr := fs.String("attr", "", "traces with a span attribute, key=value (only keys on the project's index allow-list)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -90,6 +91,14 @@ func cmdTraces(args []string) error {
 	}
 	params := url.Values{}
 	applyTimeRange(params, *from, *to)
+	if *attr != "" {
+		k, v, found := strings.Cut(*attr, "=")
+		if !found || k == "" || v == "" {
+			return fmt.Errorf("--attr wants key=value, got %q", *attr)
+		}
+		params.Set("attr_key", k)
+		params.Set("attr_value", v)
+	}
 	if *service != "" {
 		params.Set("service", *service)
 	}

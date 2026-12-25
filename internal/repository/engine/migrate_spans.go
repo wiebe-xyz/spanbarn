@@ -37,6 +37,7 @@ func spansMigrations() []*goose.Migration {
 		goose.NewGoMigration(10, &goose.GoFunc{RunTx: spansAggregatesEnvironmentUp}, nil),
 		goose.NewGoMigration(11, &goose.GoFunc{RunTx: spansSpanRollupsEnvironmentUp}, nil),
 		goose.NewGoMigration(12, &goose.GoFunc{RunTx: spansSpanEdgesEnvironmentUp}, nil),
+		goose.NewGoMigration(13, &goose.GoFunc{RunTx: spansAttrIndexUp}, nil),
 	}
 }
 

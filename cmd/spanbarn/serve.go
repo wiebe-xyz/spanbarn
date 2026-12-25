@@ -203,6 +203,7 @@ func openWriteRepo(cfg config.Config, logger *slog.Logger) (*engine.Storage, *re
 		"mmap_mb", cfg.SQLite.MmapMB, "attach_mmap_mb", cfg.SQLite.ROMmapMB)
 	repo := repository.ForStorage(store)
 	applyQueryTimeout(repo, cfg)
+	applySpanAttrIndex(repo, cfg, logger)
 	return store, repo, nil
 }
 

@@ -119,5 +119,11 @@ func (r *Repository) DeleteTraceSummariesOlderThan(ctx context.Context, interest
 	errs, err := r.deleteByProject(ctx, "trace_summaries", r.traceSummaryErrorTrim, func(pid int64) windowDelete {
 		return traceSummaryDelete(ctx, pid, traceSummaryErrorSQL, ec)
 	})
-	return plain + errs, err
+	if err != nil {
+		return plain + errs, err
+	}
+	// The attribute index lists traces for as long as their summaries can
+	// list; rows of plain traces that outlive theirs read as nothing.
+	attrs, err := r.DeleteSpanAttrIndexOlderThan(ctx, ec)
+	return plain + errs + attrs, err
 }

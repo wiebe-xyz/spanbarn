@@ -54,6 +54,10 @@ func (r *Repository) SearchTraceSummaries(ctx context.Context, f SpanFilter, min
 	if err != nil {
 		return nil, err
 	}
+	where, args, err = r.attrIndexWhere(f, where, args)
+	if err != nil {
+		return nil, err
+	}
 
 	whereSQL := ""
 	if len(where) > 0 {
@@ -66,15 +70,13 @@ func (r *Repository) SearchTraceSummaries(ctx context.Context, f SpanFilter, min
 	}
 	q := fmt.Sprintf(`SELECT %s
 		FROM trace_summaries%s
-		ORDER BY ingested_at DESC
-		LIMIT %d OFFSET %d`, traceSummaryColumns, whereSQL, limit, f.Offset)
+		ORDER BY %s
+		LIMIT %d OFFSET %d`, traceSummaryColumns, whereSQL, summaryOrder(f), limit, f.Offset)
 	switch {
 	case f.SortErrorsFirst:
 		q = errorsFirstSummaryQuery(whereSQL, limit, f.Offset)
 		args = append(args, args...)
-	// A filter that lists the window's trace ids first must run once, so it
-	// stays on the single query.
-	case f.ProjectID == 0 && f.Status == "" && (f.Expr == nil && f.Environment == "" || f.onlyProductionEnvironment()):
+	case f.newestByErrorHalves():
 		q = newestSummaryQuery(whereSQL, limit, f.Offset)
 		args = append(args, args...)
 	}
@@ -288,4 +290,22 @@ func (r *Repository) scanSpans(query string, args ...any) ([]Span, error) {
 		out = append(out, s)
 	}
 	return out, rows.Err()
+}
+
+// newestByErrorHalves says whether a newest-first page is read as two has_error
+// halves (newestSummaryQuery). A filter that lists the window's trace ids first
+// must run once, so it stays on the single query, and so does an attribute
+// search, which runs oldest first.
+func (f SpanFilter) newestByErrorHalves() bool {
+	return f.ProjectID == 0 && f.Status == "" && f.AttrKey == "" &&
+		(f.Expr == nil && f.Environment == "" || f.onlyProductionEnvironment())
+}
+
+// summaryOrder is newest first, or oldest first for an attribute search: the
+// traces of one visit read in the order they happened.
+func summaryOrder(f SpanFilter) string {
+	if f.AttrKey != "" {
+		return "start_time_us, trace_id"
+	}
+	return "ingested_at DESC"
 }

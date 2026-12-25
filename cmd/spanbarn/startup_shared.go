@@ -48,6 +48,7 @@ func openDataHandles(cfg config.Config, logger *slog.Logger, cleanup *closers) (
 	if err != nil {
 		return dataHandles{}, err
 	}
+	applySpanAttrIndex(queryRepo, cfg, logger)
 	h.roDB, h.queryRepo = roDB, queryRepo
 	cleanup.addClose(roDB)
 	return h, nil

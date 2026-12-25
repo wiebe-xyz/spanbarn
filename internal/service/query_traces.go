@@ -39,6 +39,12 @@ func (s *QueryService) SearchTraces(ctx context.Context, filter TraceSearchFilte
 	sf.HasRoot = filter.HasRoot
 	sf.HasOrphans = filter.HasOrphans
 	sf.Expr = filter.Expr
+	sf.AttrKey, sf.AttrValue = filter.AttrKey, filter.AttrValue
+	if filter.AttrKey != "" {
+		// The index carries the environment, so it scopes the lookup there. A
+		// span scan for it is what the index exists to avoid.
+		sf.AttrEnvironment = environmentOf(ctx)
+	}
 	sf.Limit = limit
 	sf.Offset = filter.Offset
 

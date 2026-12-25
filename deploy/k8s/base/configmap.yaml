@@ -54,6 +54,11 @@ data:
   # The reader pod builds the buffer and takes this key by name
   # (deployment-ingest.yaml); a test keeps both pods reading it.
   SPANBARN_TRACE_BUFFER_TTL_SECONDS: "90"
+  # Attributes searchable on /api/v1/traces (attr_key, attr_value): per project
+  # slug up to 3 keys, as `slug=key|key,slug=key`. Empty indexes nothing. Each
+  # key adds one index insert per trace to the flush (#779), so a project gets
+  # a key only after its flush rate was measured with it.
+  SPANBARN_SPAN_ATTR_INDEX: ""
   # Time shards (specs/002-temporal-sharding/design.md): the writer puts logs and
   # metrics in daily files and prompts in weekly files under spanbarn.db.d/, and
   # expires them by deleting the file. Rows written to main before this was on

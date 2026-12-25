@@ -28,6 +28,10 @@ func writeFilterQueryError(w http.ResponseWriter, r *http.Request, err error) {
 		writeError(w, http.StatusBadRequest, "invalid filter", err.Error())
 		return
 	}
+	if errors.Is(err, service.ErrAttrNotIndexed) {
+		writeError(w, http.StatusBadRequest, "attribute not indexed", err.Error())
+		return
+	}
 	writeServerError(w, r, "query failed", err)
 }
 

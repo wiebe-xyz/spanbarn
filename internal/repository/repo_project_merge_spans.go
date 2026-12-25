@@ -22,6 +22,7 @@ var spansMergeSteps = []mergeStep{
 	{family: "spans", fam: engine.FamilySpans, table: "aggregates", batch: keyedMove(aggregatesMerge)},
 	{family: "spans", fam: engine.FamilySpans, table: "span_rollups", batch: keyedMove(spanRollupsMerge)},
 	{family: "spans", fam: engine.FamilySpans, table: "span_edges", batch: keyedMove(spanEdgesMerge)},
+	{family: "spans", fam: engine.FamilySpans, table: "span_attr_index", batch: keyedMove(spanAttrIndexMerge)},
 	{family: "spans", fam: engine.FamilySpans, table: "spans_staging", batch: moveByID("spans_staging", moveOpts{stamp: true})},
 }
 
@@ -86,6 +87,13 @@ var (
 
 	spanRollupsMerge = keyedTable{
 		table: "span_rollups", cols: splitColumns(spanRollupColumns), key: splitColumns(spanRollupKey), onConflict: spanRollupMergeSQL,
+	}
+
+	// An index row points at one trace per attribute value; the target keeps its own.
+	spanAttrIndexMerge = keyedTable{
+		table: "span_attr_index",
+		cols:  []string{"project_id", "attr_key", "attr_value", "trace_id", "start_time_us", "environment"},
+		key:   []string{"project_id", "attr_key", "attr_value", "trace_id"},
 	}
 
 	spanEdgesMerge = keyedTable{

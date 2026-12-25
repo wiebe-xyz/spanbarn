@@ -163,8 +163,16 @@ type SpanFilter struct {
 	// one of its spans satisfies the whole expression. A From bound is required
 	// with it, so the scan stays inside a time window.
 	Expr *filter.Expr
-	From time.Time
-	To   time.Time
+	// AttrKey and AttrValue restrict a trace summary read to the traces the
+	// span attribute index lists for that value, in start order. The key must
+	// be on the project's allow-list (ErrAttrNotIndexed otherwise).
+	AttrKey   string
+	AttrValue string
+	// AttrEnvironment scopes the index lookup; production also takes rows
+	// that name none. "" and "all" select every row.
+	AttrEnvironment string
+	From            time.Time
+	To              time.Time
 	// calc resolves the project's calculated fields in Expr. The query methods
 	// of Repository set it; callers leave it alone.
 	calc   filter.Resolver

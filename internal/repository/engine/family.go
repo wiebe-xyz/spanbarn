@@ -28,7 +28,7 @@ const (
 // familyTables lists the tables of every family except core. A table not
 // listed here belongs to FamilyCore.
 var familyTables = [NumFamilies][]string{
-	FamilySpans:   {"spans", "trace_summaries", "spans_staging", "aggregates", "error_samples", "error_exemplars", "span_rollups", "span_rollup_compaction", "span_edges"},
+	FamilySpans:   {"spans", "trace_summaries", "spans_staging", "aggregates", "error_samples", "error_exemplars", "span_rollups", "span_rollup_compaction", "span_edges", "span_attr_index"},
 	FamilyLogs:    {"logs"},
 	FamilyMetrics: {"metrics"},
 	FamilyPrompts: {"prompt_records"},
